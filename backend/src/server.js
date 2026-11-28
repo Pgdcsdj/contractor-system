@@ -44,6 +44,7 @@ const activityOpenRoutes     = require('./routes/activityOpen')     // 承包商
 const sitePermitRoutes       = require('./routes/sitePermit')       // 直接作业预约报备（钉钉表格同步）
 const trainingArchiveRoutes  = require('./routes/trainingArchive')  // 培训档案（一期一档/一人一档导出）
 const staffRosterRoutes      = require('./routes/staffRoster')      // 承包商人员清单报送与安全员/管理员审核
+const imaRoutes              = require('./routes/ima')              // IMA 知识库只读数据接口（独立 API Key）
 
 // ─── 系统版本常量（与前端 src/version.js 保持一致）─────────────────────
 const { APP_VERSION, BUILD_DATE } = require('./version')
@@ -1226,6 +1227,23 @@ async function autoMigrate() {
         KEY idx_category (category)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='培训档案上传附件'
     `)
+    // IMA 只读接口审计日志（机器对机器调用，独立于管理员 JWT）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_ima_api_log (
+        id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        api_key_hint  VARCHAR(16) NOT NULL DEFAULT '' COMMENT 'API Key 前后各4位，不存完整Key',
+        method        VARCHAR(8)  NOT NULL DEFAULT '',
+        path          VARCHAR(200) NOT NULL DEFAULT '',
+        query_json    TEXT COMMENT '查询参数（已剔除 key）',
+        ip            VARCHAR(64) NOT NULL DEFAULT '',
+        rows_count    INT NOT NULL DEFAULT 0 COMMENT '返回行数',
+        http_status   INT NOT NULL DEFAULT 200,
+        error_msg     VARCHAR(300) NOT NULL DEFAULT '',
+        created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_created (created_at),
+        KEY idx_path (path)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='IMA 只读接口调用审计'
+    `)
     console.log('[migrate] ✅ 培训档案（一期一档）表结构已就绪')
 
     console.log('[migrate] ✅ 隐患闭环相关表结构已就绪')
@@ -1277,6 +1295,7 @@ app.use('/api/notify-config', notifyConfigRoutes)            // 钉钉通知开�
 app.use('/api/site-permit', sitePermitRoutes)                // 直接作业预约报备（钉钉表格同步）
 app.use('/api/training-archive', trainingArchiveRoutes)      // 培训档案（一期一档/一人一档）
 app.use('/api/staff-roster', staffRosterRoutes)             // 承包商人员清单报送/审核
+app.use('/api/ima', imaRoutes)                              // IMA 知识库只读接口（独立 API Key，非 JWT）
 
 // ─── 直接作业预约报备：每天 22:00 从钉钉表格同步 ─────────────────────────────
 // 时区 Asia/Shanghai（容器 ENV 已设）；配置开关在 /api/site-permit/config。
