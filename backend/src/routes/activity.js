@@ -245,11 +245,12 @@ router.get('/records', async (req, res) => {
     if (period_id) { where += ' AND r.period_id = ?'; params.push(Number(period_id)) }
     if (unit_id) { where += ' AND r.unit_id = ?'; params.push(Number(unit_id)) }
     if (keyword) {
-      where += ' AND (r.unit_name LIKE ? OR r.uploader_name LIKE ? OR r.uploader_phone LIKE ?)'
+      where += ' AND (COALESCE(u.unit_name, r.unit_name) LIKE ? OR r.uploader_name LIKE ? OR r.uploader_phone LIKE ?)'
       params.push(`%${keyword}%`, `%${keyword}%`, `%${keyword}%`)
     }
     const [list] = await pool.query(
-      `SELECT r.*, p.title AS period_title, p.period_type, p.due_at,
+      `SELECT r.*, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+        p.title AS period_title, p.period_type, p.due_at,
         u.parent_unit_name AS grid_l3,
         (SELECT COUNT(*) FROM t_activity_row w WHERE w.record_id = r.id) AS row_count,
         (SELECT COUNT(*) FROM t_activity_file f WHERE f.record_id = r.id) AS file_count
@@ -265,7 +266,12 @@ router.get('/records', async (req, res) => {
 // ─── 记录详情（表单 + 明细行 + 附件）────────────────────────────────────────
 router.get('/records/:id', async (req, res) => {
   try {
-    const [[r]] = await pool.query('SELECT * FROM t_activity_record WHERE id = ?', [req.params.id])
+    const [[r]] = await pool.query(
+      `SELECT rec.*, COALESCE(u.unit_name, rec.unit_name) AS unit_name
+       FROM t_activity_record rec
+       LEFT JOIN t_contractor_unit u ON u.id = rec.unit_id
+       WHERE rec.id = ?`, [req.params.id]
+    )
     if (!r) return res.status(404).json({ success: false, error: '记录不存在' })
     const [[p]] = await pool.query('SELECT * FROM t_activity_period WHERE id = ?', [r.period_id])
     const [rows] = await pool.query('SELECT * FROM t_activity_row WHERE record_id = ? ORDER BY sort_no, id', [r.id])
@@ -299,9 +305,11 @@ router.get('/periods/:id/summary', async (req, res) => {
     if (!p) return res.status(404).json({ success: false, error: '期次不存在' })
     const def = store.parseDef(p)
     const [rows] = await pool.query(
-      `SELECT w.row_json, r.unit_name, r.grid_l2, r.uploader_name, r.submitted_at, r.source
+      `SELECT w.row_json, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+              r.grid_l2, r.uploader_name, r.submitted_at, r.source
        FROM t_activity_row w JOIN t_activity_record r ON r.id = w.record_id
-       WHERE w.period_id = ? ORDER BY r.unit_name, w.sort_no, w.id`, [p.id]
+       LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
+       WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
     )
     const stats = await store.periodStats(p)
     ok(res, {
@@ -321,9 +329,11 @@ router.get('/periods/:id/export', async (req, res) => {
     if (p.period_type === 'inspection') {
       const def = store.parseDef(p)
       const [rows] = await pool.query(
-        `SELECT w.row_json, r.unit_name, r.grid_l2, r.uploader_name, r.submitted_at, r.source
+        `SELECT w.row_json, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+                r.grid_l2, r.uploader_name, r.submitted_at, r.source
          FROM t_activity_row w JOIN t_activity_record r ON r.id = w.record_id
-         WHERE w.period_id = ? ORDER BY r.unit_name, w.sort_no, w.id`, [p.id]
+         LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
+         WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
       )
       // 优先「按上传的标准表原版式」导出：直接拿原文件当模板换数据行
       let buf = null
@@ -341,8 +351,11 @@ router.get('/periods/:id/export', async (req, res) => {
       xlsxDownload(res, buf, `${p.title}_汇总.xlsx`)
     } else {
       const [records] = await pool.query(
-        `SELECT r.*, (SELECT COUNT(*) FROM t_activity_file f WHERE f.record_id = r.id) AS file_count
-         FROM t_activity_record r WHERE r.period_id = ? ORDER BY r.unit_name`, [p.id]
+        `SELECT r.*, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+          (SELECT COUNT(*) FROM t_activity_file f WHERE f.record_id = r.id) AS file_count
+         FROM t_activity_record r
+         LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
+         WHERE r.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name)`, [p.id]
       )
       xlsxDownload(res, svc.buildFormSummaryWorkbook(records, p.period_type, p.title), `${p.title}_活动记录汇总.xlsx`)
     }

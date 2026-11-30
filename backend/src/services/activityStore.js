@@ -34,7 +34,8 @@ async function listUnits(keyword = '', levels = CONTRACTOR_LEVELS) {
 async function statExpectedUnits() {
   await statUnits() // 空表时自动从三四级网格初始化
   const [rows] = await pool.query(
-    `SELECT s.id AS stat_row_id, s.unit_id, s.unit_name, s.team_name, s.well_no, s.seq_no,
+    `SELECT s.id AS stat_row_id, s.unit_id, COALESCE(u.unit_name, s.unit_name) AS unit_name,
+            s.team_name, s.well_no, s.seq_no,
             u.grid_l2, u.grid_level, u.parent_unit_name, u.parent_id
      FROM t_activity_stat_unit s
      LEFT JOIN t_contractor_unit u ON u.id = s.unit_id
@@ -95,11 +96,14 @@ async function expectedUnits(period) {
 async function periodStats(period) {
   const units = await expectedUnits(period)
   const [records] = await pool.query(
-    `SELECT r.id, r.unit_id, r.unit_name, r.uploader_name, r.uploader_phone, r.source,
+    `SELECT r.id, r.unit_id, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+            r.uploader_name, r.uploader_phone, r.source,
             r.submitted_at, r.updated_at,
             (SELECT COUNT(*) FROM t_activity_row w WHERE w.record_id = r.id) AS row_count,
             (SELECT COUNT(*) FROM t_activity_file f WHERE f.record_id = r.id) AS file_count
-     FROM t_activity_record r WHERE r.period_id = ? ORDER BY r.submitted_at DESC`,
+     FROM t_activity_record r
+     LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
+     WHERE r.period_id = ? ORDER BY r.submitted_at DESC`,
     [period.id]
   )
   // 匹配口径：unit_id 优先，其次按单位名称（受控名单里手工填写的行没有 unit_id）
@@ -271,9 +275,12 @@ async function ensureWeeklyPeriods(weeksBack = 3, weeksAhead = 3) {
 let statInitPromise = null
 
 async function statUnits() {
-  const sql = `SELECT id, unit_id, seq_no, unit_name, team_name, well_no
-               FROM t_activity_stat_unit WHERE is_active = 1
-               ORDER BY sort_no, seq_no, id`
+  const sql = `SELECT s.id, s.unit_id, s.seq_no, COALESCE(u.unit_name, s.unit_name) AS unit_name,
+                      s.team_name, s.well_no
+               FROM t_activity_stat_unit s
+               LEFT JOIN t_contractor_unit u ON u.id = s.unit_id
+               WHERE s.is_active = 1
+               ORDER BY s.sort_no, s.seq_no, s.id`
   const [rows] = await pool.query(sql)
   if (rows.length) return rows
   if (!statInitPromise) {
@@ -392,8 +399,10 @@ async function monthlyStat(month, type) {
   let recs = []
   if (ids.length) {
     const [r] = await pool.query(
-      `SELECT period_id, unit_id, unit_name FROM t_activity_record
-       WHERE period_id IN (${ids.map(() => '?').join(',')})`,
+      `SELECT r.period_id, r.unit_id, COALESCE(u.unit_name, r.unit_name) AS unit_name
+       FROM t_activity_record r
+       LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
+       WHERE r.period_id IN (${ids.map(() => '?').join(',')})`,
       ids
     )
     recs = r
