@@ -69,6 +69,20 @@
           </select>
         </div>
 
+        <!-- 问题来源与视频督查人员 -->
+        <div class="form-group">
+          <label>问题来源</label>
+          <select v-model="form.source_type" class="form-input">
+            <option value="site">现场检查</option>
+            <option value="video">视频督查</option>
+          </select>
+        </div>
+        <template v-if="form.source_type === 'video'">
+          <div class="form-group"><label>违章人 <span class="req">*</span></label><input v-model="form.violator_name" class="form-input" placeholder="可填「无法识别」" /></div>
+          <div class="form-group"><label>监护人 <span class="req">*</span></label><input v-model="form.guardian_name" class="form-input" placeholder="可填「无法识别」" /></div>
+          <div class="form-group"><label>带班人 <span class="req">*</span></label><input v-model="form.leader_name" class="form-input" placeholder="可填「无法识别」" /></div>
+        </template>
+
         <!-- 问题描述 -->
         <div class="form-group full">
           <label>问题描述 <span class="req">*</span></label>
@@ -206,6 +220,10 @@ const form = reactive({
   rectify_measures: '',
   responsible_person: '',
   plan_finish_time: '',
+  source_type: 'site',
+  violator_name: '',
+  guardian_name: '',
+  leader_name: '',
 })
 
 const toast = reactive({ show: false, msg: '', type: 'success' })
@@ -352,6 +370,10 @@ function resetForm() {
   form.rectify_measures = ''
   form.responsible_person = ''
   form.plan_finish_time = ''
+  form.source_type = 'site'
+  form.violator_name = ''
+  form.guardian_name = ''
+  form.leader_name = ''
   centerStation.value = ''
   wellSite.value = ''
   basisHint.value = ''
@@ -367,6 +389,11 @@ async function handleSubmit() {
   if (!form.hazard_level) return showToast('请选择隐患等级', 'error')
   if (!form.responsible_person.trim()) return showToast('请填写整改责任人', 'error')
   if (!form.plan_finish_time) return showToast('请选择计划完成时间', 'error')
+  if (form.source_type === 'video') {
+    if (!form.violator_name.trim()) return showToast('视频督查问题必须录入违章人', 'error')
+    if (!form.guardian_name.trim()) return showToast('视频督查问题必须录入监护人', 'error')
+    if (!form.leader_name.trim()) return showToast('视频督查问题必须录入带班人', 'error')
+  }
 
   submitting.value = true
   try {
@@ -383,6 +410,12 @@ async function handleSubmit() {
       rectify_measures: form.rectify_measures,
       responsible_person: form.responsible_person,
       plan_finish_time: toSqlDateTime(form.plan_finish_time),
+      source_type: form.source_type,
+      persons: form.source_type === 'video' ? [
+        { role_type: 'violator', person_name: form.violator_name.trim() },
+        { role_type: 'guardian', person_name: form.guardian_name.trim() },
+        { role_type: 'leader', person_name: form.leader_name.trim() },
+      ] : [],
       photo_urls: [...photoUrls.value],
     }
     const res = await reportHazard(payload)
