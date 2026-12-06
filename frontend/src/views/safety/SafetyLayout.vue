@@ -14,6 +14,7 @@
           <span v-if="pendingReminders > 0" class="nav-badge">{{ pendingReminders > 99 ? '99+' : pendingReminders }}</span>
         </router-link>
         <router-link to="/safety/staff-roster" class="nav-tab">人员清单报送</router-link>
+        <router-link to="/safety/person-risk" class="nav-tab">重点关注人员</router-link>
       </nav>
       <div class="topbar-right">
         <div class="user-chip">

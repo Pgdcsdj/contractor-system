@@ -243,6 +243,43 @@ async function autoMigrate() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='隐患主表（闭环）'
     `)
 
+    // 4.1 t_hazard.source_type（问题来源：视频督查 / 现场检查）
+    if (!(await ensureColumn('t_hazard', 'source_type'))) {
+      console.log('[migrate] 正在添加 t_hazard.source_type 字段...')
+      await pool.execute(
+        "ALTER TABLE t_hazard ADD COLUMN source_type VARCHAR(16) NOT NULL DEFAULT 'site' COMMENT '问题来源：video=视频督查，site=现场检查' AFTER hazard_investigation_item, ADD KEY idx_source_type (source_type)"
+      )
+      console.log('[migrate] ✅ source_type 字段添加完成')
+    }
+
+    // 4.2 问题相关人员角色明细（违章人/监护人/带班人）
+    // 口径：导入人员默认 pending，必须由安全员人工确认绑定 person_id 后才纳入重点关注人员统计。
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_hazard_person (
+        id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        hazard_id      INT UNSIGNED NOT NULL COMMENT '关联 t_hazard.id',
+        source_type    VARCHAR(16)  NOT NULL DEFAULT 'site' COMMENT 'video/site',
+        role_type      VARCHAR(20)  NOT NULL COMMENT 'violator/guardian/leader',
+        person_name    VARCHAR(100) NOT NULL DEFAULT '' COMMENT '录入姓名或无法识别',
+        phone          VARCHAR(30)  NOT NULL DEFAULT '',
+        person_id      INT UNSIGNED DEFAULT NULL COMMENT '绑定 t_user.id，未确认为空',
+        unit_name      VARCHAR(150) NOT NULL DEFAULT '' COMMENT '确认后回填三级单位',
+        unit_sub       VARCHAR(150) NOT NULL DEFAULT '' COMMENT '确认后回填四级单位',
+        position       VARCHAR(100) NOT NULL DEFAULT '' COMMENT '确认后回填岗位',
+        confirm_status VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT 'pending/confirmed/unrecognized',
+        remark         VARCHAR(300) NOT NULL DEFAULT '',
+        confirmed_by   VARCHAR(100) NOT NULL DEFAULT '',
+        confirmed_at   DATETIME DEFAULT NULL,
+        created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        deleted_at     DATETIME DEFAULT NULL,
+        KEY idx_hazard (hazard_id),
+        KEY idx_role (role_type),
+        KEY idx_confirm (confirm_status),
+        KEY idx_person (person_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='问题相关人员角色明细'
+    `)
+
     // 4.5 t_hazard.last_overdue_notify_at（Sprint 3 / 超期扫描每日幂等护栏）
     if (!(await ensureColumn('t_hazard', 'last_overdue_notify_at'))) {
       console.log('[migrate] 正在添加 last_overdue_notify_at 字段...')

@@ -30,6 +30,7 @@ const { uploadAndBind } = require('./hazardPhotoImport')
 const { loadBasisLibrary, matchStandardBasis } = require('./standardBasisService')
 const { lookupAlias } = require('./unitAlias')
 const { INTERNAL_ORG_NAMES } = require('../constants/internalUnits')
+const { buildPersonRows, insertPersonRows, ROLE_LABELS } = require('./hazardPersonService')
 
 // ─── 规范字段 → 列名别名（命中优先级：越靠前越优先；buildMapping 中长别名优先）──
 const IMPORT_FIELDS = [
@@ -48,6 +49,12 @@ const IMPORT_FIELDS = [
   { key: 'deduct_score', aliases: ['扣分', '扣分数', '扣分值', '扣分项'] },
   { key: 'progress', aliases: ['整改进度', '进度', '整改情况', '整改状态', '完成情况', '治理进度', '整改进度', '状态'] },
   { key: 'standard_basis', aliases: ['标准依据', '依据', '条款', '违反条款', '标准条款', '依据标准'] },
+  { key: 'violator_name', aliases: ['违章人姓名', '违章人', '违章人员', '违规人', '违规人员', '当事人姓名', '当事人'] },
+  { key: 'violator_phone', aliases: ['违章人电话', '违章人手机', '违章人联系方式', '当事人电话', '当事人手机'] },
+  { key: 'guardian_name', aliases: ['监护人姓名', '监护人', '监护人员', '现场监护人'] },
+  { key: 'guardian_phone', aliases: ['监护人电话', '监护人手机', '监护人联系方式'] },
+  { key: 'leader_name', aliases: ['带班人姓名', '带班人', '带班人员', '带班负责人', '现场带班人'] },
+  { key: 'leader_phone', aliases: ['带班人电话', '带班人手机', '带班人联系方式'] },
 ]
 
 // 字段 key → 中文名（用于表头模糊识别告警展示）
@@ -67,6 +74,12 @@ const FIELD_LABELS = {
   deduct_score: '扣分',
   progress: '整改进度',
   standard_basis: '标准依据',
+  violator_name: '违章人',
+  violator_phone: '违章人电话',
+  guardian_name: '监护人',
+  guardian_phone: '监护人电话',
+  leader_name: '带班人',
+  leader_phone: '带班人电话',
 }
 
 // 数字补零
@@ -632,6 +645,18 @@ async function cleanRow(row, mapping, ctx) {
   const rawPerson = getVal('responsible_person')
   const rawPhone = getVal('responsible_phone')
   const rawPlan = getRawVal('plan_finish_time')
+  const rawViolator = getVal('violator_name')
+  const rawGuardian = getVal('guardian_name')
+  const rawLeader = getVal('leader_name')
+  const isVideoImport = ctx.importType === 'video_supervision'
+
+  // 视频督查：违章人 / 监护人 / 带班人硬必填；现场检查不硬填。
+  // 允许填「无法识别」等占位，但占位不进入重点关注人员统计。
+  if (isVideoImport) {
+    if (!rawViolator) errors.push('视频督查问题必须录入违章人')
+    if (!rawGuardian) errors.push('视频督查问题必须录入监护人')
+    if (!rawLeader) errors.push('视频督查问题必须录入带班人')
+  }
 
   // 责任单位：列值为空时，尝试从责任人单元格切出「单位前缀」
   let rawUnit = getVal('unit_name')
@@ -830,6 +855,17 @@ async function cleanRow(row, mapping, ctx) {
   rec.unit_name = unit_name
   rec.contractor_unit_id = contractor_unit_id
 
+  // 问题来源 + 人员角色明细（导入人员一律 pending，安全员确认绑定后才纳入统计）
+  rec.source_type = isVideoImport ? 'video' : 'site'
+  rec.persons = buildPersonRows({
+    violator_name: rawViolator,
+    violator_phone: getVal('violator_phone'),
+    guardian_name: rawGuardian,
+    guardian_phone: getVal('guardian_phone'),
+    leader_name: rawLeader,
+    leader_phone: getVal('leader_phone'),
+  }, rec.source_type)
+
   return { rec, errors, warnings, unitMismatch, dictMismatches }
 }
 
@@ -967,6 +1003,8 @@ async function parseWorkbook(buffer, originalname = '', opts = {}) {
           deduct_score: rec.deduct_score,
           rectify_status: rec.rectify_status,
           standard_basis: rec.standard_basis || '',
+          source_type: rec.source_type || '',
+          persons: rec.persons || [],
         },
         errors,
         warnings: rowWarnings,
@@ -1173,10 +1211,10 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
     const INSERT_SQL = `INSERT INTO t_hazard
         (hazard_code, contractor_unit_id, unit_name, location, center_station_name, gas_station_name, description, standard_basis, hazard_level,
          rectify_measures, responsible_person,
-         plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, status,
+         plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
          reported_by, reported_by_name, report_time, photo_url, rectify_status, closed_at,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, NULL)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, NULL)`
 
     for (const r of validRowObjs) {
       const rec = r.data
@@ -1199,6 +1237,7 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
         rec.business_dept || '',
         rec.hazard_investigation_item || '',
         rec.business_dept_head || '',
+        rec.source_type || (videoAutoClosed ? 'video' : 'site'),
         rec.status || 'reported',
         admin && admin.id != null ? admin.id : null,
         admin && admin.username ? admin.username : '',
@@ -1212,6 +1251,11 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
       ])
       // ★ 回收 insertId，按 rowKey 关联（与 parseWorkbook 的 rowNo 同基准 §7.1）
       rowKeyToHazardId.set(`${r.sheetName}#${r.rowNo}`, ins.insertId)
+
+      // 人员角色明细：导入人员默认 pending，必须由安全员人工绑定后才计入重点关注人员
+      if (Array.isArray(rec.persons) && rec.persons.length) {
+        await insertPersonRows(conn, ins.insertId, rec.persons)
+      }
       inserted++
     }
 
@@ -1307,6 +1351,7 @@ async function generateTemplate(options = null) {
     '隐患排查项目', '责任单位', '场所站点', '隐患分类', '隐患等级', '问题描述',
     '整改措施', '整改责任人', '责任人电话', '计划完成时间', '业务归口',
     '业务部门负责人', '是否否决项', '扣分', '初始状态', '标准依据',
+    '违章人姓名', '违章人电话', '监护人姓名', '监护人电话', '带班人姓名', '带班人电话',
   ]
   const sample = [
     dd.item[0] || '现场检查', dd.unit[0] || '', dd.location[0] || '', '设备',
@@ -1314,6 +1359,7 @@ async function generateTemplate(options = null) {
     '示例：阀门法兰渗漏，需更换密封垫', '更换密封垫，紧固螺栓', '田海川',
     '13800000000', '2026-07-20', '', '', '否', '', '整改中',
     '（可选：留空则按「隐患排查项目」自动匹配依据库）',
+    '张三', '13800000001', '李四', '13800000002', '王五', '13800000003',
   ]
   const ws = xlsx.utils.aoa_to_sheet([headers, sample])
   ws['!cols'] = headers.map((h) => ({ wch: h === '问题描述' || h === '整改措施' ? 34 : Math.max(12, h.length * 2 + 4) }))
@@ -1334,6 +1380,8 @@ async function generateTemplate(options = null) {
     ['业务归口 / 业务部门负责人', '选填', '按系统字典智能匹配，未命中保留原值。'],
     ['整改进度 / 初始状态', '选填', '填写「已整改/已闭环」的行视为历史闭环，导入时自动跳过。'],
     ['标准依据', '选填', '留空则按「隐患排查项目」自动匹配依据库。'],
+    ['违章人/监护人/带班人', '视频督查必填', '视频督查导入时三列均不得为空；看不清可填「无法识别」，但必须人工补原因且不纳入个人统计。现场检查可不填。'],
+    ['人员电话', '选填', '用于安全员确认绑定人员库时快速定位，可多人共用同一电话列。'],
     ['', '', ''],
     ['重要', '', '表内下拉选项来自系统设置；若下拉为空或需更新，请到对应设置页维护后，重新下载本模板。'],
     ['说明', '', '每个 sheet 的第一行须为表头；sheet 名视为「隐患排查项目」时以表内该列为准。'],

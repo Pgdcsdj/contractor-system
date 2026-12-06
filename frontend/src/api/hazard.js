@@ -400,3 +400,55 @@ export function getHazardStandardTemplate() {
 export function exportHazardStandard() {
   return request.get('/api/hazards/hazard-standard/export', { responseType: 'blob' })
 }
+
+/** 问题人员角色明细 */
+export function getHazardPersons(id) {
+  return request.get(`/api/hazards/${id}/persons`)
+}
+
+/** 手工补录问题人员角色明细 */
+export function addHazardPersons(id, persons) {
+  return request.post(`/api/hazards/${id}/persons`, { persons })
+}
+
+/** 人员库候选人（安全员确认绑定用） */
+export function getPersonCandidates(params = {}) {
+  return request.get('/api/hazards/person-candidates', { params })
+}
+
+/** 确认绑定人员；确认后才纳入重点关注人员统计 */
+export function confirmPersonBinding(rowId, personId) {
+  return request.patch(`/api/hazards/person-binding/${rowId}/confirm`, { person_id: personId })
+}
+
+/** 待绑定人员列表 */
+export function getPendingPersons(params = {}) {
+  return request.get('/api/hazards/person-pending', { params })
+}
+
+/** 重点关注人员统计（只含视频督查 + 已人工确认绑定人员） */
+export function getFocusPersons(params = {}) {
+  return request.get('/api/hazards/person-risk', { params })
+}
+
+/** 重点关注人员问题明细 */
+export function getFocusPersonDetail(params = {}) {
+  return request.get('/api/hazards/person-risk/detail', { params })
+}
+
+/** 导出重点关注人员清单 */
+export function exportFocusPersons(params = {}) {
+  return request
+    .get('/api/hazards/person-risk/export', { params, responseType: 'blob', timeout: 300000 })
+    .then((res) => {
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = '重点关注人员清单.xlsx'
+      a.click()
+      window.URL.revokeObjectURL(url)
+    })
+}

@@ -32,6 +32,14 @@
             <div class="info-line"><span class="k">整改情况</span><p class="v">{{ current.rectify_measures || '-' }}</p></div>
           </section>
 
+          <!-- 问题人员角色 -->
+          <HazardPersonPanel
+            v-if="current.source_type === 'video' || current.persons?.length"
+            :hazard-id="current.id"
+            :persons="current.persons || []"
+            :source-type="current.source_type || 'site'"
+          />
+
           <!-- 整改 & 验收 -->
           <section class="sec">
             <h4 class="sec-title">整改 & 验收</h4>
@@ -152,7 +160,8 @@ import { ref, reactive, watch, computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import HazardPhotoUpload from '@/views/admin/components/HazardPhotoUpload.vue'
 import { statusLabel, statusBadge, levelBadge } from '@/utils/hazardStatus'
-import { assignHazard, rectifyHazard, verifyHazard, getHazardPhotos } from '@/api/hazard'
+import { assignHazard, rectifyHazard, verifyHazard, getHazardPhotos, getHazardPersons } from '@/api/hazard'
+import HazardPersonPanel from '@/views/admin/components/HazardPersonPanel.vue'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -207,6 +216,14 @@ watch(
     } catch (e) {
       // 照片拉取失败不影响详情其余展示
       console.error('[drawer photos]', e && e.message ? e.message : e)
+    }
+    try {
+      const res = await getHazardPersons(val.id)
+      if (current.value && current.value.id === val.id) {
+        current.value.persons = res.data?.data || []
+      }
+    } catch (e) {
+      console.error('[drawer persons]', e && e.message ? e.message : e)
     }
   },
   { immediate: true }

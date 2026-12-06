@@ -81,6 +81,11 @@ const routes = [
         name: 'SafetyStaffRoster',
         component: () => import('@/views/safety/StaffRosterPage.vue'),
       },
+      {
+        path: 'person-risk',
+        name: 'SafetyPersonRisk',
+        component: () => import('@/views/admin/PersonRiskPage.vue'),
+      },
     ],
   },
   // ── 承包商开工资料上报（需求 C，公开免登录）──────────────────────────────
@@ -184,6 +189,11 @@ const routes = [
         path: 'hazard-monitor',
         name: 'HazardMonitor',
         component: () => import('@/views/admin/HazardMonitorPage.vue'),
+      },
+      {
+        path: 'person-risk',
+        name: 'PersonRisk',
+        component: () => import('@/views/admin/PersonRiskPage.vue'),
       },
       {
         path: 'hazard-settings',

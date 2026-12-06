@@ -30,6 +30,7 @@ const importService = require('../services/importService')
 const { loadRules, resolveStation, CENTER_STATIONS } = require('../services/stationResolver')
 const { matchStandardBasisDb } = require('../services/standardBasisService')
 const { decodeFilename } = require('../utils/filename')
+const hazardPersonService = require('../services/hazardPersonService')
 const path = require('path')
 const multer = require('multer')
 const xlsx = require('xlsx')
@@ -69,7 +70,7 @@ function requireAdminOrSafety(req, res, next) {
 
 // ─── 隐患主表字段（不含 is_overdue 列，由 SQL 计算）──────────────────────────
 const HAZARD_COLUMNS = [
-  'id', 'hazard_code', 'contractor_unit_id', 'unit_name', 'business_dept', 'hazard_investigation_item', 'business_dept_head', 'location',
+  'id', 'hazard_code', 'contractor_unit_id', 'unit_name', 'business_dept', 'hazard_investigation_item', 'business_dept_head', 'source_type', 'location',
   'description', 'hazard_level', 'is_reject_item', 'deduct_score', 'rectify_measures',
   'responsible_person', 'plan_finish_time', 'rectify_status', 'status',
   'reported_by', 'reported_by_name', 'report_time', 'photo_url', 'rectify_photo_url',
@@ -157,6 +158,8 @@ router.post('/', adminAuth, async (req, res) => {
     remark = '',
     photo_urls = [],
     standard_basis = '',
+    source_type = 'site',
+    persons = [],
   } = req.body
 
   // 必填校验
@@ -167,6 +170,17 @@ router.post('/', adminAuth, async (req, res) => {
   if (!responsible_person || !responsible_person.trim()) return res.status(400).json({ success: false, error: '请填写整改责任人' })
   if (!plan_finish_time) return res.status(400).json({ success: false, error: '请选择计划完成时间' })
   if (!LEVELS.includes(hazard_level)) return res.status(400).json({ success: false, error: '隐患等级非法' })
+  const safeSourceType = String(source_type) === 'video' ? 'video' : 'site'
+  if (safeSourceType === 'video') {
+    const roles = new Set((Array.isArray(persons) ? persons : []).map((p) => p && p.role_type))
+    const missing = hazardPersonService.ROLE_TYPES.filter((r) => !roles.has(r))
+    if (missing.length) {
+      return res.status(400).json({
+        success: false,
+        error: `视频督查问题必须录入：${missing.map((r) => hazardPersonService.ROLE_LABELS[r]).join('、')}`,
+      })
+    }
+  }
 
   try {
     const hazard_code = await generateHazardCode(pool)
@@ -195,21 +209,25 @@ router.post('/', adminAuth, async (req, res) => {
       `INSERT INTO t_hazard
         (hazard_code, contractor_unit_id, unit_name, location, center_station_name, gas_station_name, description, standard_basis, hazard_level,
          rectify_measures, responsible_person,
-         plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, status,
+         plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
          reported_by, reported_by_name, report_time, photo_url, rectify_status,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, remark, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reported', ?, ?, NOW(), ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reported', ?, ?, NOW(), ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
       [
         hazard_code, safeUnitId, unit_name.trim(), location.trim(), st.center_station_name, st.gas_station_name, description.trim(),
         standardBasisValue,
         hazard_level, rectify_measures,
         responsible_person.trim(), plan_finish_time,
-        business_dept || '', hazard_investigation_item || '', business_dept_head || '',
+        business_dept || '', hazard_investigation_item || '', business_dept_head || '', safeSourceType,
         req.admin.id, req.admin.username, firstPhoto,
         recorderCtx.recorder_id, recorderCtx.recorder_name, recorderCtx.recorder_unit_id, recorderCtx.recorder_unit_name, remark,
       ]
     )
     const hazardId = result.insertId
+
+    if (Array.isArray(persons) && persons.length) {
+      await hazardPersonService.addPersonsForHazard(hazardId, persons, safeSourceType)
+    }
 
     if (photoList.length) {
       const values = photoList.map((url) => [hazardId, url, 'report'])
@@ -1271,6 +1289,129 @@ router.get('/export', adminAuth, async (req, res) => {
   }
 })
 
+// ─── 人员角色与重点关注人员 ────────────────────────────────────────────────
+// ⚠ 以下路由必须定义在 router.get('/:id') 之前，避免被 :id 吞掉。
+router.get('/person-candidates', requireAdminOrSafety, async (req, res) => {
+  try {
+    const rows = await hazardPersonService.searchCandidates({
+      keyword: req.query.keyword || '',
+      unit_keyword: req.query.unit_keyword || '',
+    })
+    res.json({ success: true, data: rows })
+  } catch (err) {
+    res.status(500).json({ success: false, error: '人员候选查询失败：' + err.message })
+  }
+})
+
+router.get('/person-pending', requireAdminOrSafety, async (req, res) => {
+  try {
+    const rows = await hazardPersonService.queryPendingPersons({
+      source_type: req.query.source_type || '',
+      role_type: req.query.role_type || '',
+      keyword: req.query.keyword || '',
+    })
+    res.json({ success: true, data: rows })
+  } catch (err) {
+    res.status(500).json({ success: false, error: '待绑定人员查询失败：' + err.message })
+  }
+})
+
+router.get('/person-risk/detail', requireAdminOrSafety, async (req, res) => {
+  try {
+    const rows = await hazardPersonService.queryFocusDetail(req.query.person_id, req.query.role_type || '')
+    res.json({ success: true, data: rows })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
+  }
+})
+
+router.get('/person-risk/export', requireAdminOrSafety, async (req, res) => {
+  try {
+    const rows = await hazardPersonService.queryFocusPersons({
+      role_type: req.query.role_type || '',
+      unit_keyword: req.query.unit_keyword || '',
+      keyword: req.query.keyword || '',
+      from: req.query.from || '',
+      to: req.query.to || '',
+    })
+    const aoa = [[
+      '姓名', '三级单位', '四级单位', '岗位', '角色', '问题数', '隐患数', '问题类型数', '问题类型', '最近一次',
+    ]]
+    rows.forEach((r) => aoa.push([
+      r.person_name, r.unit_name, r.unit_sub, r.position,
+      hazardPersonService.ROLE_LABELS[r.role_type] || r.role_type,
+      r.issue_count, r.hazard_count, r.category_count, r.categories || '',
+      r.last_issue_at ? new Date(r.last_issue_at).toLocaleString('zh-CN') : '',
+    ]))
+    const ws = xlsx.utils.aoa_to_sheet(aoa)
+    ws['!cols'] = [{ wch: 14 }, { wch: 28 }, { wch: 28 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 40 }, { wch: 20 }]
+    const wb = xlsx.utils.book_new()
+    xlsx.utils.book_append_sheet(wb, ws, '重点关注人员')
+    const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' })
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('重点关注人员清单.xlsx')}`)
+    res.send(buf)
+  } catch (err) {
+    res.status(500).json({ success: false, error: '重点关注人员导出失败：' + err.message })
+  }
+})
+
+router.get('/person-risk', requireAdminOrSafety, async (req, res) => {
+  try {
+    const rows = await hazardPersonService.queryFocusPersons({
+      role_type: req.query.role_type || '',
+      unit_keyword: req.query.unit_keyword || '',
+      keyword: req.query.keyword || '',
+      from: req.query.from || '',
+      to: req.query.to || '',
+    })
+    res.json({ success: true, data: rows })
+  } catch (err) {
+    res.status(500).json({ success: false, error: '重点关注人员统计失败：' + err.message })
+  }
+})
+
+router.patch('/person-binding/:id/confirm', requireAdminOrSafety, async (req, res) => {
+  try {
+    const result = await hazardPersonService.confirmPersonBinding(req.params.id, req.body.person_id, req.admin)
+    res.json({ success: true, data: result })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
+  }
+})
+
+router.get('/:id/persons', requireAdminOrSafety, async (req, res) => {
+  const id = Number(req.params.id)
+  try {
+    const rows = await hazardPersonService.listPersonsByHazard(id)
+    res.json({ success: true, data: rows })
+  } catch (err) {
+    res.status(500).json({ success: false, error: '人员角色查询失败：' + err.message })
+  }
+})
+
+router.post('/:id/persons', requireAdminOrSafety, async (req, res) => {
+  const id = Number(req.params.id)
+  if (!id) return res.status(400).json({ success: false, error: '无效隐患 ID' })
+  try {
+    const [rows] = await pool.execute('SELECT id, source_type FROM t_hazard WHERE id = ? AND deleted_at IS NULL', [id])
+    if (!rows.length) return res.status(404).json({ success: false, error: '隐患不存在' })
+    const sourceType = rows[0].source_type === 'video' ? 'video' : 'site'
+    const persons = Array.isArray(req.body.persons) ? req.body.persons : []
+    if (sourceType === 'video') {
+      const roles = new Set(persons.map((p) => p && p.role_type))
+      const missing = hazardPersonService.ROLE_TYPES.filter((r) => !roles.has(r))
+      if (missing.length) {
+        return res.status(400).json({ success: false, error: `视频督查问题必须录入：${missing.map((r) => hazardPersonService.ROLE_LABELS[r]).join('、')}` })
+      }
+    }
+    const added = await hazardPersonService.addPersonsForHazard(id, persons, sourceType)
+    res.json({ success: true, data: { added } })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message })
+  }
+})
+
 // ─── GET /api/hazards/:id —— 隐患详情（含照片）───────────────────────────────
 router.get('/:id', adminAuth, async (req, res) => {
   const id = Number(req.params.id)
@@ -1295,7 +1436,8 @@ router.get('/:id', adminAuth, async (req, res) => {
       if (p.photo_type === 'rectify') grouped.rectify.push(p)
       else grouped.report.push(p)
     })
-    res.json({ success: true, data: { ...hazard, photos: grouped } })
+    const persons = await hazardPersonService.listPersonsByHazard(id)
+    res.json({ success: true, data: { ...hazard, photos: grouped, persons } })
   } catch (err) {
     console.error('[hazard detail]', err.message)
     res.status(500).json({ success: false, error: '隐患详情查询失败：' + err.message })

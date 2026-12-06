@@ -77,6 +77,10 @@
           <Icon name="trending" :size="20" class="nav-icon" />
           <span v-if="!sidebarCollapsed" class="nav-label">监控看板</span>
         </router-link>
+        <router-link to="/admin/person-risk" class="nav-item">
+          <Icon name="users" :size="20" class="nav-icon" />
+          <span v-if="!sidebarCollapsed" class="nav-label">重点关注人员</span>
+        </router-link>
         <router-link to="/admin/hazard-report" class="nav-item">
           <Icon name="hazard" :size="20" class="nav-icon" />
           <span v-if="!sidebarCollapsed" class="nav-label">隐患录入</span>
@@ -242,6 +246,8 @@ const routeMap = {
   HazardReport: '隐患录入',
   HazardLoop: '隐患闭环',
   HazardMonitor: '隐患监控看板',
+  PersonRisk: '重点关注人员',
+  SafetyPersonRisk: '重点关注人员',
   HazardSettings: '隐患模块设置',
   DingtalkNotifyConfig: '钉钉通知设置',
   StandardBasisLibrary: '安全检查依据',
