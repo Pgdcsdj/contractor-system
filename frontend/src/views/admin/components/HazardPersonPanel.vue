@@ -16,7 +16,7 @@
           {{ item.unit_name || '-' }} / {{ item.unit_sub || '-' }} / {{ item.position || '-' }}
         </span>
         <span v-else-if="item.confirm_status === 'unrecognized'" class="unit-text">{{ item.remark || '不纳入统计' }}</span>
-        <span v-else class="unit-text">{{ item.phone || '未填电话' }}</span>
+        <span v-else class="unit-text">待安全员确认绑定</span>
       </div>
 
       <button v-if="item.confirm_status === 'pending'" class="btn btn-outline btn-mini" @click="openBind(item)">绑定人员</button>
@@ -25,14 +25,14 @@
     <div v-if="bindingId" class="bind-box">
       <div class="bind-title">绑定人员库人员</div>
       <div class="bind-line">
-        <input v-model="keyword" class="form-input" placeholder="输入姓名或手机号搜索" @keyup.enter="searchCandidates" />
+        <input v-model="keyword" class="form-input" placeholder="输入姓名搜索" @keyup.enter="searchCandidates" />
         <button class="btn btn-primary btn-mini" :disabled="loading" @click="searchCandidates">{{ loading ? '查询中' : '查询' }}</button>
       </div>
       <div v-if="candidates.length" class="candidate-list">
         <label v-for="c in candidates" :key="c.id" class="candidate">
           <input type="radio" name="person" :value="c.id" v-model="selectedId" />
           <span>{{ c.name }}</span>
-          <span class="muted">{{ c.unit }}{{ c.unit_sub ? ' / ' + c.unit_sub : '' }}{{ c.phone ? ' / ' + c.phone : '' }}</span>
+          <span class="muted">{{ c.unit }}{{ c.unit_sub ? ' / ' + c.unit_sub : '' }}</span>
         </label>
       </div>
       <p v-else-if="searched" class="muted">未找到候选人员，请换关键词重试。</p>

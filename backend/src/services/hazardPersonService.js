@@ -42,19 +42,17 @@ function normalizePersonCell(value) {
 function buildPersonRows(rec = {}, sourceType = 'site') {
   const result = []
   const roleFields = {
-    violator: { name: rec.violator_name, phone: rec.violator_phone },
-    guardian: { name: rec.guardian_name, phone: rec.guardian_phone },
-    leader: { name: rec.leader_name, phone: rec.leader_phone },
+    violator: { name: rec.violator_name },
+    guardian: { name: rec.guardian_name },
+    leader: { name: rec.leader_name },
   }
   for (const role_type of ROLE_TYPES) {
     const raw = roleFields[role_type] || {}
     const normalized = normalizePersonCell(raw.name)
-    const phone = String(raw.phone || '').trim()
     if (normalized.unrecognized) {
       result.push({
         role_type,
         person_name: '无法识别',
-        phone: '',
         confirm_status: 'unrecognized',
         remark: normalized.note || '视频/照片无法识别',
         source_type: sourceType,
@@ -64,7 +62,6 @@ function buildPersonRows(rec = {}, sourceType = 'site') {
       result.push({
         role_type,
         person_name,
-        phone,
         confirm_status: 'pending',
         remark: '',
         source_type: sourceType,
@@ -78,7 +75,7 @@ async function insertPersonRows(conn, hazardId, rows = []) {
   if (!hazardId || !Array.isArray(rows) || !rows.length) return 0
   const sql = `INSERT INTO t_hazard_person
     (hazard_id, source_type, role_type, person_name, phone, confirm_status, remark, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`
+    VALUES (?, ?, ?, ?, '', ?, ?, NOW(), NOW())`
   let n = 0
   for (const r of rows) {
     if (!ROLE_TYPES.includes(r.role_type)) continue
@@ -87,7 +84,6 @@ async function insertPersonRows(conn, hazardId, rows = []) {
       r.source_type || 'site',
       r.role_type,
       String(r.person_name || '').slice(0, 100),
-      String(r.phone || '').slice(0, 30),
       r.confirm_status || 'pending',
       String(r.remark || '').slice(0, 300),
     ])
@@ -98,7 +94,7 @@ async function insertPersonRows(conn, hazardId, rows = []) {
 
 async function listPersonsByHazard(hazardId) {
   const [rows] = await pool.execute(
-    `SELECT id, source_type, role_type, person_name, phone, person_id, unit_name, unit_sub, position,
+    `SELECT id, source_type, role_type, person_name, person_id, unit_name, unit_sub, position,
             confirm_status, remark, confirmed_by, confirmed_at, created_at
        FROM t_hazard_person
       WHERE hazard_id = ? AND deleted_at IS NULL
@@ -120,7 +116,6 @@ async function addPersonsForHazard(hazardId, payload, sourceType = 'site') {
       normalized.push({
         role_type,
         person_name: '无法识别',
-        phone: '',
         confirm_status: 'unrecognized',
         remark: cell.note || '人工补录为无法识别',
         source_type: sourceType,
@@ -130,7 +125,6 @@ async function addPersonsForHazard(hazardId, payload, sourceType = 'site') {
       normalized.push({
         role_type,
         person_name,
-        phone: String(item.phone || '').trim(),
         confirm_status: 'pending',
         remark: '',
         source_type: sourceType,
@@ -156,18 +150,18 @@ async function confirmPersonBinding(personRowId, personId, admin) {
   const pid = Number(personId)
   if (!id || !pid) throw new Error('人员记录 ID 和绑定人员不能为空')
   const [users] = await pool.execute(
-    `SELECT id, name, phone, unit, unit_sub, position FROM t_user WHERE id = ? AND status = 1`,
+    `SELECT id, name, unit, unit_sub, position FROM t_user WHERE id = ? AND status = 1`,
     [pid]
   )
   if (!users.length) throw new Error('未找到可绑定的在册人员')
   const u = users[0]
   await pool.execute(
     `UPDATE t_hazard_person
-        SET person_id = ?, person_name = ?, phone = CASE WHEN phone <> '' THEN phone ELSE ? END,
+        SET person_id = ?, person_name = ?,
             unit_name = ?, unit_sub = ?, position = ?, confirm_status = 'confirmed',
             confirmed_by = ?, confirmed_at = NOW(), updated_at = NOW()
       WHERE id = ? AND deleted_at IS NULL`,
-    [u.id, u.name, String(u.phone || ''), String(u.unit || ''), String(u.unit_sub || ''),
+    [u.id, u.name, String(u.unit || ''), String(u.unit_sub || ''),
      String(u.position || ''), admin && admin.username ? admin.username : '', id]
   )
   return { id, person_id: u.id, person_name: u.name }
@@ -184,7 +178,7 @@ async function queryPendingPersons(params = {}) {
     args.push(k, k, k)
   }
   const [rows] = await pool.execute(
-    `SELECT p.id, p.hazard_id, p.source_type, p.role_type, p.person_name, p.phone, p.created_at,
+    `SELECT p.id, p.hazard_id, p.source_type, p.role_type, p.person_name, p.created_at,
             h.hazard_code, h.unit_name, h.location, h.report_time, h.hazard_investigation_item
        FROM t_hazard_person p
        JOIN t_hazard h ON h.id = p.hazard_id AND h.deleted_at IS NULL
@@ -213,9 +207,9 @@ async function queryFocusPersons(params = {}) {
     args.push(k, k)
   }
   if (params.keyword) {
-    where.push('(p.person_name LIKE ? OR p.phone LIKE ?)')
+    where.push('p.person_name LIKE ?')
     const k = `%${params.keyword}%`
-    args.push(k, k)
+    args.push(k)
   }
   if (params.from) { where.push('DATE(h.report_time) >= ?'); args.push(params.from) }
   if (params.to) { where.push('DATE(h.report_time) <= ?'); args.push(params.to) }
@@ -265,10 +259,10 @@ async function queryFocusDetail(personId, roleType) {
 async function searchCandidates(params = {}) {
   const where = ['status = 1']
   const args = []
-  if (params.keyword) { where.push('(name LIKE ? OR phone LIKE ?)'); const k = `%${params.keyword}%`; args.push(k, k) }
+  if (params.keyword) { where.push('name LIKE ?'); const k = `%${params.keyword}%`; args.push(k) }
   if (params.unit_keyword) { where.push('(unit LIKE ? OR unit_sub LIKE ?)'); const k = `%${params.unit_keyword}%`; args.push(k, k) }
   const [rows] = await pool.execute(
-    `SELECT id, name, phone, unit, unit_sub, position
+    `SELECT id, name, unit, unit_sub, position
        FROM t_user
       WHERE ${where.join(' AND ')}
       ORDER BY id DESC

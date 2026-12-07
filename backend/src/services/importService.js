@@ -50,11 +50,8 @@ const IMPORT_FIELDS = [
   { key: 'progress', aliases: ['整改进度', '进度', '整改情况', '整改状态', '完成情况', '治理进度', '整改进度', '状态'] },
   { key: 'standard_basis', aliases: ['标准依据', '依据', '条款', '违反条款', '标准条款', '依据标准'] },
   { key: 'violator_name', aliases: ['违章人姓名', '违章人', '违章人员', '违规人', '违规人员', '当事人姓名', '当事人'] },
-  { key: 'violator_phone', aliases: ['违章人电话', '违章人手机', '违章人联系方式', '当事人电话', '当事人手机'] },
   { key: 'guardian_name', aliases: ['监护人姓名', '监护人', '监护人员', '现场监护人'] },
-  { key: 'guardian_phone', aliases: ['监护人电话', '监护人手机', '监护人联系方式'] },
   { key: 'leader_name', aliases: ['带班人姓名', '带班人', '带班人员', '带班负责人', '现场带班人'] },
-  { key: 'leader_phone', aliases: ['带班人电话', '带班人手机', '带班人联系方式'] },
 ]
 
 // 字段 key → 中文名（用于表头模糊识别告警展示）
@@ -75,11 +72,8 @@ const FIELD_LABELS = {
   progress: '整改进度',
   standard_basis: '标准依据',
   violator_name: '违章人',
-  violator_phone: '违章人电话',
   guardian_name: '监护人',
-  guardian_phone: '监护人电话',
   leader_name: '带班人',
-  leader_phone: '带班人电话',
 }
 
 // 数字补零
@@ -859,11 +853,8 @@ async function cleanRow(row, mapping, ctx) {
   rec.source_type = isVideoImport ? 'video' : 'site'
   rec.persons = buildPersonRows({
     violator_name: rawViolator,
-    violator_phone: getVal('violator_phone'),
     guardian_name: rawGuardian,
-    guardian_phone: getVal('guardian_phone'),
     leader_name: rawLeader,
-    leader_phone: getVal('leader_phone'),
   }, rec.source_type)
 
   return { rec, errors, warnings, unitMismatch, dictMismatches }
@@ -1351,7 +1342,7 @@ async function generateTemplate(options = null) {
     '隐患排查项目', '责任单位', '场所站点', '隐患分类', '隐患等级', '问题描述',
     '整改措施', '整改责任人', '责任人电话', '计划完成时间', '业务归口',
     '业务部门负责人', '是否否决项', '扣分', '初始状态', '标准依据',
-    '违章人姓名', '违章人电话', '监护人姓名', '监护人电话', '带班人姓名', '带班人电话',
+    '违章人姓名', '监护人姓名', '带班人姓名',
   ]
   const sample = [
     dd.item[0] || '现场检查', dd.unit[0] || '', dd.location[0] || '', '设备',
@@ -1359,7 +1350,7 @@ async function generateTemplate(options = null) {
     '示例：阀门法兰渗漏，需更换密封垫', '更换密封垫，紧固螺栓', '田海川',
     '13800000000', '2026-07-20', '', '', '否', '', '整改中',
     '（可选：留空则按「隐患排查项目」自动匹配依据库）',
-    '张三', '13800000001', '李四', '13800000002', '王五', '13800000003',
+    '张三', '李四', '王五',
   ]
   const ws = xlsx.utils.aoa_to_sheet([headers, sample])
   ws['!cols'] = headers.map((h) => ({ wch: h === '问题描述' || h === '整改措施' ? 34 : Math.max(12, h.length * 2 + 4) }))
@@ -1380,8 +1371,7 @@ async function generateTemplate(options = null) {
     ['业务归口 / 业务部门负责人', '选填', '按系统字典智能匹配，未命中保留原值。'],
     ['整改进度 / 初始状态', '选填', '填写「已整改/已闭环」的行视为历史闭环，导入时自动跳过。'],
     ['标准依据', '选填', '留空则按「隐患排查项目」自动匹配依据库。'],
-    ['违章人/监护人/带班人', '视频督查必填', '视频督查导入时三列均不得为空；看不清可填「无法识别」，但必须人工补原因且不纳入个人统计。现场检查可不填。'],
-    ['人员电话', '选填', '用于安全员确认绑定人员库时快速定位，可多人共用同一电话列。'],
+    ['违章人/监护人/带班人', '视频督查必填', '只填姓名，不填电话；视频督查导入时三列均不得为空，看不清可填「无法识别」，但必须人工补原因且不纳入个人统计。现场检查可不填。'],
     ['', '', ''],
     ['重要', '', '表内下拉选项来自系统设置；若下拉为空或需更新，请到对应设置页维护后，重新下载本模板。'],
     ['说明', '', '每个 sheet 的第一行须为表头；sheet 名视为「隐患排查项目」时以表内该列为准。'],

@@ -17,7 +17,7 @@
           <option value="leader">带班人</option>
         </select>
         <input v-model="filters.unit_keyword" class="form-input" placeholder="单位/班组" />
-        <input v-model="filters.keyword" class="form-input" placeholder="姓名/电话" />
+        <input v-model="filters.keyword" class="form-input" placeholder="姓名" />
         <input v-model="filters.from" class="form-input" type="date" />
         <input v-model="filters.to" class="form-input" type="date" />
         <button class="btn btn-primary" @click="loadFocus">查询</button>
@@ -74,18 +74,17 @@
       </div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>角色</th><th>录入姓名</th><th>电话</th><th>隐患编号</th><th>单位</th><th>场所</th><th>操作</th></tr></thead>
+          <thead><tr><th>角色</th><th>录入姓名</th><th>隐患编号</th><th>单位</th><th>场所</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="p in pending" :key="p.id">
               <td><span class="role-tag">{{ roleLabel(p.role_type) }}</span></td>
               <td>{{ p.person_name }}</td>
-              <td>{{ p.phone || '-' }}</td>
               <td>{{ p.hazard_code }}</td>
               <td>{{ p.unit_name || '-' }}</td>
               <td>{{ p.location || '-' }}</td>
               <td><button class="btn btn-primary btn-mini" @click="openBind(p)">确认绑定</button></td>
             </tr>
-            <tr v-if="!pending.length"><td colspan="7" class="empty">暂无待绑定人员</td></tr>
+            <tr v-if="!pending.length"><td colspan="6" class="empty">暂无待绑定人员</td></tr>
           </tbody>
         </table>
       </div>
@@ -122,14 +121,14 @@
         <div class="modal-body">
           <p class="tip">待绑定：{{ bindingRow?.role_type ? roleLabel(bindingRow.role_type) : '' }} / {{ bindingRow?.person_name }}</p>
           <div class="filters">
-            <input v-model="bindKeyword" class="form-input" placeholder="姓名或手机号" @keyup.enter="searchCandidates" />
+            <input v-model="bindKeyword" class="form-input" placeholder="姓名" @keyup.enter="searchCandidates" />
             <button class="btn btn-primary" :disabled="bindLoading" @click="searchCandidates">查询</button>
           </div>
           <div class="candidate-list">
             <label v-for="c in candidates" :key="c.id" class="candidate">
               <input type="radio" name="risk-person" :value="c.id" v-model="selectedPersonId" />
               <strong>{{ c.name }}</strong>
-              <span>{{ c.unit }}{{ c.unit_sub ? ' / ' + c.unit_sub : '' }}{{ c.phone ? ' / ' + c.phone : '' }}</span>
+              <span>{{ c.unit }}{{ c.unit_sub ? ' / ' + c.unit_sub : '' }}</span>
             </label>
           </div>
           <p v-if="searched && !candidates.length" class="empty">未找到候选人员</p>
