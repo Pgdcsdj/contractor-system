@@ -256,7 +256,10 @@ function colLetter(n) {
   return s
 }
 function escXml(v) {
-  return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  // 过滤 XML 1.0 非法控制字符（Excel 遇到会直接报「文件已损坏」）
+  return String(v)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 /** 从一行 <row> 里抽 { 列字母: 样式号 s } */
 function rowCellStyles(rowXml) {
@@ -276,7 +279,202 @@ function rowCellStyles(rowXml) {
  * @param {Array} rows 汇总行（含 row_json）
  * @returns {Buffer} 与上传件同版式的 xlsx
  */
-function buildSummaryFromTemplate(templateBuffer, def, rows) {
+/**
+ * 把给定的数据行写回「上传的标准表」模板：只换表头以下的数据行，
+ * 标题/填报单位行/表头换行/边框/字体/列宽/行高/合并单元格/冻结一概不动。
+ * 这是原版式导出的公共底座：明细平铺、按问题汇总、按单位汇总共用。
+ * @param {Buffer} templateBuffer 管理员上传的标准表原文件
+ * @param {{columns:string[],headerRowIndex:number}} def
+ * @param {string[][]} bodyRows 与 def.columns 等长的二维数组
+ */
+/** 判断 OLE2 复合文档（老 .xls / BIFF8）：魔数 D0 CF 11 E0 A1 B1 1A E1 */
+function isOle2Xls(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= 8 &&
+    buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0
+}
+
+/** 字符串显示宽度（中文/全角按 2，半角按 1），用于估算列宽与行高 */
+function displayWidth(s) {
+  let w = 0
+  for (const ch of String(s || '')) w += ch.charCodeAt(0) > 255 ? 2 : 1
+  return w
+}
+
+/**
+ * 给 SheetJS 生成的 xlsx 骨架注入「正式表格」样式。
+ *
+ * 为什么必须自己改 XML：社区版 SheetJS 写不出单元格样式（实测 cellStyles:true
+ * 与 false 产物字节数完全一致），且 aoa_to_sheet 对空字符串不生成 <c> 节点，
+ * 直接导出会出现边框断线、长文本不换行。这里直接改 styles.xml 追加
+ * 「标题 / 表头 / 数据」三种 xf，并重建 sheetData 补齐所有单元格。
+ */
+function injectXlsxStyles(base, cfg) {
+  const AdmZip = require('adm-zip')
+  const { outAoa, n, headerNo, colWidths, rowHeights, merges } = cfg
+  const zip = new AdmZip(base)
+  const sheetEntry = zip.getEntries()
+    .map((e) => e.entryName)
+    .filter((x) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(x))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))[0]
+  if (!sheetEntry) throw new Error('标准表缺少工作表')
+
+  // ── styles.xml：追加字体 / 边框 / 3 个 xf ────────────────────────────
+  let styles = zip.readAsText('xl/styles.xml') || ''
+  const fontsN = Number((/<fonts\b[^>]*\bcount="(\d+)"/.exec(styles) || [])[1] || 1)
+  const bordersN = Number((/<borders\b[^>]*\bcount="(\d+)"/.exec(styles) || [])[1] || 1)
+  const xfsN = Number((/<cellXfs\b[^>]*\bcount="(\d+)"/.exec(styles) || [])[1] || 1)
+  const fTitle = fontsN, fHeader = fontsN + 1
+  const bThin = bordersN
+  const sTitle = xfsN, sHeader = xfsN + 1, sBody = xfsN + 2
+  const edge = '<left style="thin"><color rgb="FF000000"/></left>' +
+    '<right style="thin"><color rgb="FF000000"/></right>' +
+    '<top style="thin"><color rgb="FF000000"/></top>' +
+    '<bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/>'
+  const newXfs =
+    `<xf numFmtId="0" fontId="${fTitle}" fillId="0" borderId="${bThin}" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="${fHeader}" fillId="0" borderId="${bThin}" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="${bThin}" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>`
+  styles = styles
+    .replace(/(<fonts\b[^>]*\bcount=")(\d+)(")/, (a, p, c, q) => `${p}${Number(c) + 2}${q}`)
+    .replace('</fonts>', () => `<font><b/><sz val="14"/><color rgb="FF000000"/><name val="宋体"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF000000"/><name val="宋体"/><family val="2"/></font></fonts>`)
+    .replace(/(<borders\b[^>]*\bcount=")(\d+)(")/, (a, p, c, q) => `${p}${Number(c) + 1}${q}`)
+    .replace('</borders>', () => `<border>${edge}</border></borders>`)
+    .replace(/(<cellXfs\b[^>]*\bcount=")(\d+)(")/, (a, p, c, q) => `${p}${Number(c) + 3}${q}`)
+    .replace('</cellXfs>', () => `${newXfs}</cellXfs>`)
+
+  // ── sheetN.xml：重建 cols / sheetData / mergeCells / dimension ───────
+  let sx = zip.readAsText(sheetEntry)
+  const colsXml = `<cols>${colWidths
+    .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+  let body = ''
+  outAoa.forEach((row, i) => {
+    const rNo = i + 1
+    const s = i < headerNo - 1 ? sTitle : (i === headerNo - 1 ? sHeader : sBody)
+    let cells = ''
+    for (let c = 0; c < n; c++) {
+      const ref = `${colLetter(c)}${rNo}`
+      const v = row[c] || ''
+      cells += v === ''
+        ? `<c r="${ref}" s="${s}"/>`
+        : `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escXml(v)}</t></is></c>`
+    }
+    body += `<row r="${rNo}" ht="${rowHeights[i]}" customHeight="1" spans="1:${n}">${cells}</row>`
+  })
+  const mergeXml = merges.length
+    ? `<mergeCells count="${merges.length}">${merges
+      .map((m) => `<mergeCell ref="${colLetter(m.s.c)}${m.s.r + 1}:${colLetter(m.e.c)}${m.e.r + 1}"/>`).join('')}</mergeCells>`
+    : ''
+  sx = sx
+    .replace(/<dimension\b[^>]*\/>/, () => `<dimension ref="A1:${colLetter(n - 1)}${outAoa.length}"/>`)
+    .replace(/<cols\b[^>]*\/>|<cols\b[^>]*>[\s\S]*?<\/cols>/, () => colsXml)
+    .replace(/<sheetData\b[^>]*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, () => `<sheetData>${body}</sheetData>`)
+    .replace(/<mergeCells\b[^>]*\/>|<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, () => mergeXml)
+    // 旧 sqref 指向被替换掉的数据区，且 numberStoredAsText 对新内容无意义
+    .replace(/<ignoredErrors\b[^>]*\/>|<ignoredErrors\b[^>]*>[\s\S]*?<\/ignoredErrors>/, '')
+
+  const parts = []
+  for (const e of zip.getEntries()) {
+    if (e.isDirectory) continue
+    let data = e.getData()
+    if (e.entryName === 'xl/styles.xml') data = Buffer.from(styles, 'utf8')
+    else if (e.entryName === sheetEntry) data = Buffer.from(sx, 'utf8')
+    parts.push({ name: e.entryName, data })
+  }
+  parts.sort((a, b) => (a.name === '[Content_Types].xml' ? -1 : b.name === '[Content_Types].xml' ? 1 : 0))
+  return buildZip(parts)
+}
+
+/**
+ * 老 .xls（OLE2 / BIFF8）原版式导出。
+ *
+ * 背景：期次 34 下发的标准表是真 .xls。社区版 SheetJS 只能读、写不回
+ * （xlsx.write(bookType:'biff8') 抛 TypedPropertyValue unrecognized type 19），
+ * 且读 .xls 时字体/边框/列宽全部拿不到（cell.s 全空、!cols 为空），
+ * 只有「工作表名 / 红头标题文本 / 表头文本 / 合并单元格 / 行高 / 单元格值」可读。
+ * 因此不能像 xlsx 那样做字节级 sheet XML 替换，只能：
+ *   读结构 → 重建一张等效 xlsx（保留工作表名、红头标题行、表头行、
+ *   前置区合并单元格、前置行行高、原列序）→ 注入列宽/边框/自动换行/表头加粗。
+ * 输出为 .xlsx；若需 100% 保留原 .xls 的像素级版式，把标准表另存为 .xlsx
+ * 重新上传即可自动走 applyBodyRowsToTemplate 的字节级保真路径。
+ */
+function applyBodyRowsToXls(templateBuffer, def, bodyRows) {
+  const wb = xlsx.read(templateBuffer, { type: 'buffer', cellDates: true })
+  const sheetName = wb.SheetNames[0]
+  const ws = wb.Sheets[sheetName]
+  if (!ws) throw new Error('标准表缺少工作表')
+  const aoa = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false })
+  const columns = def.columns || []
+  const n = columns.length
+  if (!n) throw new Error('标准表未解析出列定义')
+  const headerNo = Number(def.headerRowIndex || 0) + 1
+
+  // 前置行（含表头）原样保留，宽度规整到 n（老表右侧常有空白占位列）
+  const headAoa = []
+  for (let r = 0; r < headerNo; r++) {
+    const src = aoa[r] || []
+    const arr = []
+    for (let c = 0; c < n; c++) arr.push(cleanCell(src[c]))
+    headAoa.push(arr)
+  }
+  const bodies = bodyRows.map((r) => {
+    const arr = []
+    for (let c = 0; c < n; c++) arr.push(String(r[c] == null ? '' : r[c]))
+    return arr
+  })
+  const outAoa = headAoa.concat(bodies)
+
+  // 合并：只保留完全落在前置区的（数据行数已变，数据区竖合并会错位）
+  const merges = (ws['!merges'] || [])
+    .filter((m) => m && m.s && m.e && m.s.r < headerNo && m.e.r < headerNo)
+    .map((m) => ({
+      s: { r: m.s.r, c: Math.min(m.s.c, n - 1) },
+      e: { r: m.e.r, c: Math.min(m.e.c, n - 1) },
+    }))
+    .filter((m) => m.s.c <= m.e.c && m.s.r <= m.e.r)
+
+  // 列宽：按列名 + 各列内容估算（中文按 2 个宽度单位），汇总列自然撑宽。
+  // 只按数据行估算 —— 红头标题合并整行、文字很长，若参与会把「序号」列也撑宽。
+  const colWidths = columns.map((c, i) => {
+    let max = displayWidth(c) + 4
+    bodies.forEach((row) => {
+      String(row[i] || '').split('\n').forEach((line) => {
+        max = Math.max(max, Math.min(88, displayWidth(line) + 2))
+      })
+    })
+    return Math.min(88, Math.max(9, max))
+  })
+
+  // 行高：前置区沿用原行高；数据区按「显式换行 + 按列宽估算折行」取大者
+  const origRows = ws['!rows'] || []
+  const rowHeights = outAoa.map((row, i) => {
+    if (i < headerNo) {
+      const o = origRows[i]
+      return o && (o.hpt || o.hpx) ? Number(o.hpt || o.hpx) : 26
+    }
+    let lines = 1
+    row.forEach((v, c) => {
+      const s = String(v || '')
+      const width = Math.max(8, colWidths[c] || 20)
+      lines = Math.max(lines, s.split('\n').length, Math.ceil(displayWidth(s) / width))
+    })
+    return Math.min(400, 20 + lines * 15)
+  })
+
+  // 用 SheetJS 生成基础 xlsx 骨架（workbook.xml / [Content_Types].xml / 关系等）
+  const nws = xlsx.utils.aoa_to_sheet(outAoa)
+  nws['!cols'] = colWidths.map((w) => ({ wch: w }))
+  nws['!rows'] = rowHeights.map((h) => ({ hpt: h }))
+  if (merges.length) nws['!merges'] = merges
+  const nwb = xlsx.utils.book_new()
+  xlsx.utils.book_append_sheet(nwb, nws, sheetName)
+  const base = xlsx.write(nwb, { type: 'buffer', bookType: 'xlsx' })
+
+  return injectXlsxStyles(base, { outAoa, n, headerNo, colWidths, rowHeights, merges })
+}
+
+function applyBodyRowsToTemplate(templateBuffer, def, bodyRows) {
+  // 老 .xls（OLE2）无法字节级改写，走「读结构重建等效 xlsx」分支
+  if (isOle2Xls(templateBuffer)) return applyBodyRowsToXls(templateBuffer, def, bodyRows)
   const AdmZip = require('adm-zip')
   const zip = new AdmZip(templateBuffer)
   const entry = zip.getEntries()
@@ -309,19 +507,6 @@ function buildSummaryFromTemplate(templateBuffer, def, rows) {
   const protoOpen = protoRow ? (protoRow.xml.match(/<row\b([^>]*)>/) || [])[1] || '' : ''
   const rowHt = (/\bht="([^"]+)"/.exec(protoOpen) || [])[1]
   const rowCustomH = /\bcustomHeight="1"/.test(protoOpen)
-
-  // 数据行（序号列若存在则整表重排序，避免各队都从 1 开始）
-  const seqIdx = columns.findIndex((c) => /^序号/.test(c))
-  const bodyRows = rows.map((r) => {
-    let obj = {}
-    try { obj = typeof r.row_json === 'string' ? JSON.parse(r.row_json || '{}') : (r.row_json || {}) } catch (e) { obj = {} }
-    return columns.map((c) => cleanCell(obj[c]))
-  })
-    // 只有序号、其余全空的行是各队上传时留下的空行，不进汇总表
-    .filter((arr) => arr.some((v, i) => i !== seqIdx && v))
-  if (seqIdx >= 0 && bodyRows.length && bodyRows.every((arr) => /^\d*$/.test(arr[seqIdx] || ''))) {
-    bodyRows.forEach((arr, i) => { arr[seqIdx] = String(i + 1) })
-  }
 
   let body = ''
   let lastRowNo = headerNo
@@ -360,6 +545,23 @@ function buildSummaryFromTemplate(templateBuffer, def, rows) {
   parts.sort((a, b) => (a.name === '[Content_Types].xml' ? -1 : b.name === '[Content_Types].xml' ? 1 : 0))
   return buildZip(parts)
 }
+
+/** 明细平铺导出（原行为不变）：所有单位明细按原列序写回上传表版式 */
+function buildSummaryFromTemplate(templateBuffer, def, rows) {
+  const columns = def.columns || []
+  const seqIdx = columns.findIndex((c) => /^序号/.test(c))
+  const bodyRows = rows.map((r) => {
+    let obj = {}
+    try { obj = typeof r.row_json === 'string' ? JSON.parse(r.row_json || '{}') : (r.row_json || {}) } catch (e) { obj = {} }
+    return columns.map((c) => cleanCell(obj[c]))
+  })
+    // 只有序号、其余全空的行是各队上传时留下的空行，不进汇总表
+    .filter((arr) => arr.some((v, i) => i !== seqIdx && v))
+  if (seqIdx >= 0 && bodyRows.length && bodyRows.every((arr) => /^\d*$/.test(arr[seqIdx] || ''))) {
+    bodyRows.forEach((arr, i) => { arr[seqIdx] = String(i + 1) })
+  }
+  return applyBodyRowsToTemplate(templateBuffer, def, bodyRows)
+}
 /**
  * 兜底：拿不到原表文件时，按「原列序 + 原表头」拼一张无样式的表（不再插系统列）
  */
@@ -387,24 +589,26 @@ function buildPlainSummaryWorkbook(def, rows, periodTitle) {
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' })
 }
 
-// ─── 按「上级检查问题」汇总 ───────────────────────────────────────────────
+// ─── 汇总：有上级检查问题列按问题聚合，无则按排查单位聚合 ─────────────────
 /**
- * 背景：类比排查标准表通常是「前面若干列 = 上级检查问题原文，后面若干列 = 各单位填报的排查情况」。
- * 原来的汇总把所有单位的明细行 UNION 平铺，同一个上级检查问题会重复出现多行，
- * 不便于回答「某个问题各单位都排查出了什么」。
- *
- * 新口径：一行 = 一个上级检查问题；该问题下所有单位填报的排查情况合并进同一个单元格
- * （每单位一段、带单位名），并列出「已报但未反馈该问题」的单位。
+ * 口径（2026-12-08 用户定稿）：
+ *  A. 排查表前面有「上级检查问题」列（标准表下发了问题清单）：
+ *     一行 = 一个上级检查问题；该问题下所有单位的自查问题合并进一个单元格；
+ *     若该问题没有任何自查问题，写「该问题无自查问题」。
+ *  B. 排查表前面没有上级检查问题列（各单位自查自报）：
+ *     按排查单位排序汇总，一个单位一行，该单位全部自查问题合并进一个单元格。
+ *  两种模式的导出都沿用「上传的标准表」原版式（标题/边框/列宽/合并单元格不动），
+ *  只替换表头以下的数据行。
  *
  * 全自适应，不写死列名（每期标准表格式都不同）：
- *  - 问题锚点列：优先 问题归纳/对照排查/上级检查/检查问题/问题清单，退化到 隐患描述/问题描述 等；
- *    且该列在下发问题库 templateRows 中至少有 2 个不同非空值，才认定本期「下发了上级检查问题清单」。
+ *  - 问题锚点列：优先 问题归纳/对照排查/上级检查/检查问题/问题清单，退化到 隐患描述/问题描述；
+ *    且该列在下发问题库 templateRows 中至少有 2 个不同非空值，才认定「有上级检查问题列」。
  *  - 问题信息列：序号 + 列名含 问题归纳/对照排查/上级检查/检查问题/问题清单/验证责任/
- *    问题分类/违反条款/隐患类别/案例/通报 的列（按原样展示，取下发问题库原值）。
- *  - 排查情况列：其余列。每个单位在这些列上的非空内容按「列名：值」拼成一段。
- *  - 分组键：回填行「问题锚点列」归一文本；命中下发问题库 → 归入该问题；
- *    未命中 → 单列「其他（未对应下发问题）」组，并在导出里附「其他明细」sheet，不丢数据。
- *  - 下发问题库里有、但没有任何单位反馈的问题，仍占一行，单元格标「本期无单位反馈」。
+ *    问题分类/违反条款/隐患类别/案例/通报 的列（按原样展示）。
+ *  - 自查问题列：优先 问题描述/隐患描述/自查问题/排查情况/检查情况，汇总文本写在这一列。
+ *  - 单位标识列：列名含 单位/基层/井号/队别 的列；B 模式用它当分组键，且合并文本里
+ *    不再重复这些列（单位名已在段首）。
+ *  - 未对应到下发问题的行（示例行/单位自定义问题）归入「其他」组，不丢数据。
  */
 const ISSUE_ANCHOR_RES = [
   /问题归纳/, /对照排查/, /上级检查/, /检查问题/, /问题清单/,
@@ -414,6 +618,12 @@ const ISSUE_INFO_RES = [
   /^序号/, /问题归纳/, /对照排查/, /上级检查/, /检查问题/, /问题清单/,
   /验证责任/, /问题分类/, /违反条款/, /隐患类别/, /案例/, /通报/,
 ]
+const SUMMARY_COL_RES = [
+  /问题描述/, /隐患.*描述/, /自查问题/, /排查情况/, /检查情况/, /问题/,
+]
+const UNIT_MARK_RE = /单位|基层|井号|队别|队$/
+const NO_SELF_CHECK_TEXT = '该问题无自查问题'
+
 function normIssueKey(v) {
   return cleanCell(v).replace(/\s/g, '').toLowerCase()
 }
@@ -422,16 +632,21 @@ function parseRowJson(r) {
     return typeof r.row_json === 'string' ? JSON.parse(r.row_json || '{}') : (r.row_json || {})
   } catch (e) { return {} }
 }
+function pickIndex(columns, res, pool) {
+  for (const re of res) {
+    const i = columns.findIndex((c, idx) => re.test(c) && (!pool || pool.includes(idx)))
+    if (i >= 0) return i
+  }
+  return -1
+}
 
-/** 识别列布局：问题锚点列 / 问题信息列 / 排查情况列 */
+/**
+ * 识别列布局。返回基础索引，具体「信息列」由 buildIssueGrouped 按 A/B 模式决定。
+ */
 function resolveIssueLayout(def) {
   const columns = def.columns || []
   const tpl = def.templateRows || []
-  let anchor = -1
-  for (const re of ISSUE_ANCHOR_RES) {
-    const i = columns.findIndex((c) => re.test(c))
-    if (i >= 0) { anchor = i; break }
-  }
+  const anchor = pickIndex(columns, ISSUE_ANCHOR_RES)
   const tplKeys = []
   if (anchor >= 0) {
     for (const row of tpl) {
@@ -439,34 +654,75 @@ function resolveIssueLayout(def) {
       if (k) tplKeys.push(k)
     }
   }
-  const distinct = new Set(tplKeys).size
-  // 至少 2 行、2 个不同问题，才算下发了问题清单（期次只有「例」行时视为自查自报，不分组）
-  const hasIssueLib = anchor >= 0 && tpl.length >= 2 && distinct >= 2
+  // 至少 2 行、2 个不同问题，才算下发了上级检查问题清单（只有「例」行时属自查自报）
+  const hasIssueLib = anchor >= 0 && tpl.length >= 2 && new Set(tplKeys).size >= 2
+  const seqIdx = columns.findIndex((c) => /^序号/.test(c))
+  const unitMarkIdx = columns.findIndex((c, i) => i !== seqIdx && UNIT_MARK_RE.test(c))
+  let summaryColIdx = pickIndex(columns, SUMMARY_COL_RES)
+  if (summaryColIdx < 0 || summaryColIdx === seqIdx) {
+    summaryColIdx = columns.findIndex((c, i) => i !== seqIdx && i !== unitMarkIdx)
+  }
   const infoIdx = []
   columns.forEach((c, i) => { if (ISSUE_INFO_RES.some((re) => re.test(c))) infoIdx.push(i) })
   if (anchor >= 0 && !infoIdx.includes(anchor)) infoIdx.push(anchor)
   infoIdx.sort((a, b) => a - b)
   const infoColumns = infoIdx.map((i) => columns[i])
   const detailIdx = columns.map((_, i) => i).filter((i) => !infoIdx.includes(i))
-  return { columns, tpl, anchor, hasIssueLib, infoIdx, infoColumns, detailIdx }
+  return {
+    columns, tpl, anchor, hasIssueLib, seqIdx, unitMarkIdx, summaryColIdx,
+    infoIdx, infoColumns, detailIdx,
+  }
+}
+
+/** 把某组下各单位的所有自查字段拼成一个单元格文本 */
+function mergedUnitText(unitsMap, columns, textIdx, emptyText) {
+  const names = [...unitsMap.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const parts = []
+  names.forEach((unit) => {
+    const blocks = unitsMap.get(unit).map((o) => {
+      const kv = textIdx
+        .map((i) => [columns[i], cleanCell(o[columns[i]])])
+        .filter(([, v]) => v)
+        .map(([c, v]) => `${c}：${v}`)
+      return kv.length ? kv.join('；') : '（未填写自查情况）'
+    })
+    parts.push(`【${unit}】${blocks.join('  ｜  ')}`)
+  })
+  return parts.length ? parts.join('\n') : emptyText
 }
 
 /**
- * 组装「按上级检查问题汇总」数据（页面预览与导出共用）
- * @param {Object} def      标准表定义 columns_json
- * @param {Array}  rows     t_activity_row JOIN t_activity_record 的结果（含 row_json / unit_name）
- * @param {Array}  reportedUnits 已报单位列表（用于标注「已报但未反馈该问题」）
+ * 组装汇总数据（页面预览与导出共用）。
+ * 返回 groups[].cells 与 def.columns 等长，可直接写回上传表模板的数据区。
  */
 function buildIssueGrouped(def, rows, reportedUnits) {
   const L = resolveIssueLayout(def)
-  const { columns, tpl, anchor, hasIssueLib, infoIdx, infoColumns, detailIdx } = L
-  const reported = (Array.isArray(reportedUnits) ? reportedUnits : [])
-    .map((u) => String(u.unit_name || u.name || u.unit || '').trim()).filter(Boolean)
+  const { columns, tpl, anchor, hasIssueLib, seqIdx, unitMarkIdx, summaryColIdx } = L
+  const mode = hasIssueLib ? 'issue' : 'unit'
 
-  // 下发问题库 → 分组骨架（顺序按 templateRows，保证全部问题都在）
-  const issueMap = new Map()
-  const issues = []
+  // A 模式：上级检查问题信息列；B 模式：单位标识列
+  const infoIdx = hasIssueLib
+    ? L.infoIdx.slice()
+    : (unitMarkIdx >= 0 ? [unitMarkIdx] : [])
+  const infoColumns = infoIdx.map((i) => columns[i])
+  // 合并文本里排除：序号 / 信息列 / 单位标识列（单位名已在段首，不重复）
+  const skip = new Set([...infoIdx, seqIdx, unitMarkIdx].filter((i) => i >= 0))
+  const textIdx = columns.map((_, i) => i).filter((i) => !skip.has(i))
+
+  const makeCells = (info, merged, seq) => {
+    const arr = new Array(columns.length).fill('')
+    infoIdx.forEach((colIdx, k) => { arr[colIdx] = info[k] || '' })
+    if (summaryColIdx >= 0) arr[summaryColIdx] = merged
+    if (seqIdx >= 0) arr[seqIdx] = String(seq)
+    return arr
+  }
+
+  const groups = []
+  const unmatched = []
+
   if (hasIssueLib) {
+    // ── A：按上级检查问题聚合 ────────────────────────────────────
+    const issueMap = new Map()
     tpl.forEach((row, ri) => {
       const key = normIssueKey((row || [])[anchor])
       if (!key || issueMap.has(key)) return
@@ -478,95 +734,94 @@ function buildIssueGrouped(def, rows, reportedUnits) {
         tplNo: ri + 1,
       }
       issueMap.set(key, g)
-      issues.push(g)
+      groups.push(g)
     })
-  }
-  const anchorInInfo = infoIdx.indexOf(anchor)
-  const other = {
-    key: '__other__',
-    info: infoColumns.map((_, i) => (i === anchorInInfo ? '其他（未对应下发问题）' : (i === 0 ? '—' : ''))),
-    units: new Map(),
-    isOther: true,
-    tplNo: 0,
-  }
-
-  const unmatched = []
-  rows.forEach((r) => {
-    const obj = parseRowJson(r)
-    const unit = String(r.unit_name || '').trim() || '未标注单位'
-    const key = anchor >= 0 ? normIssueKey(obj[columns[anchor]]) : ''
-    let g = (key && issueMap.get(key)) || null
-    if (!g) {
-      if (!hasIssueLib) return     // 本期没下发问题清单 → 不分组，调用方降级为明细平铺
-      g = other
-      unmatched.push({ r, obj, unit })
+    const anchorInInfo = infoIdx.indexOf(anchor)
+    const other = {
+      key: '__other__',
+      info: infoColumns.map((_, i) => (i === anchorInInfo ? '其他（未对应下发问题）' : (i === 0 ? '—' : ''))),
+      units: new Map(),
+      isOther: true,
+      tplNo: 0,
     }
-    if (!g.units.has(unit)) g.units.set(unit, [])
-    g.units.get(unit).push(obj)
-  })
-  if (hasIssueLib && other.units.size) issues.push(other)
-
-  const header = [...infoColumns, '各单位排查情况汇总', '反馈单位数']
-  const groups = issues.map((g) => {
-    const parts = []
-    const unitNames = [...g.units.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    unitNames.forEach((unit) => {
-      const blocks = g.units.get(unit).map((o) => {
-        const kv = detailIdx
-          .map((i) => [columns[i], cleanCell(o[columns[i]])])
-          .filter(([, v]) => v)
-          .map(([c, v]) => `${c}：${v}`)
-        return kv.length ? kv.join('；') : '（未填写排查情况）'
+    rows.forEach((r) => {
+      const obj = parseRowJson(r)
+      const unit = String(r.unit_name || '').trim() || '未标注单位'
+      const key = normIssueKey(obj[columns[anchor]])
+      let g = (key && issueMap.get(key)) || null
+      if (!g) { g = other; unmatched.push({ r, obj, unit }) }
+      if (!g.units.has(unit)) g.units.set(unit, [])
+      g.units.get(unit).push(obj)
+    })
+    if (other.units.size) groups.push(other)
+    groups.forEach((g, i) => {
+      const merged = mergedUnitText(g.units, columns, textIdx, NO_SELF_CHECK_TEXT)
+      g.merged = merged
+      g.count = g.units.size
+      g.cells = makeCells(g.info, merged, i + 1)
+    })
+  } else {
+    // ── B：按排查单位排序汇总 ────────────────────────────────────
+    const byUnit = new Map()
+    rows.forEach((r) => {
+      const obj = parseRowJson(r)
+      const unit = String(r.unit_name || '').trim() || '未标注单位'
+      if (!byUnit.has(unit)) byUnit.set(unit, [])
+      byUnit.get(unit).push(obj)
+    })
+    ;[...byUnit.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN')).forEach((unit, i) => {
+      const m = new Map([[unit, byUnit.get(unit)]])
+      const merged = mergedUnitText(m, columns, textIdx, '（无自查问题）')
+      const info = infoColumns.map(() => unit)
+      groups.push({
+        key: unit,
+        info,
+        merged,
+        count: byUnit.get(unit).length,
+        cells: makeCells(info, merged, i + 1),
+        isOther: false,
       })
-      parts.push(`【${unit}】${blocks.join('  ｜  ')}`)
     })
-    // 有单位反馈时，才补列「已报但未反馈该问题」的单位，避免误读为「所有单位都没问题」；
-    // 一个单位都没反馈时直接标「本期无单位反馈」，不把应报单位全名单堆进单元格。
-    if (hasIssueLib && !g.isOther && unitNames.length > 0 && reported.length) {
-      const filled = new Set(unitNames)
-      const missing = reported.filter((u) => !filled.has(u))
-      if (missing.length) parts.push(`〔已报未反馈该问题〕${missing.join('、')}`)
-    }
-    return {
-      key: g.key,
-      info: g.info,
-      merged: parts.length ? parts.join('\n') : '本期无单位反馈',
-      unitCount: unitNames.length,
-      isOther: g.isOther,
-    }
-  })
+  }
+
+  const countLabel = hasIssueLib ? '反馈单位数' : '自查问题条数'
   return {
+    mode,
     hasIssueLib,
     anchorColumn: anchor >= 0 ? columns[anchor] : '',
     infoColumns,
-    detailColumns: detailIdx.map((i) => columns[i]),
-    header,
+    summaryColumn: summaryColIdx >= 0 ? columns[summaryColIdx] : '',
+    countLabel,
+    header: [...infoColumns, '自查问题汇总', countLabel],
     groups,
     unmatchedCount: unmatched.length,
     unmatched,
   }
 }
 
-/** 导出「按上级检查问题汇总」（一个单元格承载所有单位排查情况） */
-function buildIssueGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
+/** 按上传标准表原版式导出汇总表（标题/边框/列宽/合并单元格全部保留） */
+function buildGroupedSummaryFromTemplate(templateBuffer, def, rows, reportedUnits) {
   const g = buildIssueGrouped(def, rows, reportedUnits)
+  return applyBodyRowsToTemplate(templateBuffer, def, g.groups.map((x) => x.cells))
+}
+
+/**
+ * 兜底：拿不到上传表原文件时，按「原表列头 + 原列序」生成无样式工作簿。
+ * 列结构与上传表一致，只是没有红头/边框；汇总列自动换行并估算行高。
+ */
+function buildGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
+  const g = buildIssueGrouped(def, rows, reportedUnits)
+  const columns = def.columns || []
+  const sumIdx = L_summaryColIndex(def, g)
   const aoa = []
-  if (periodTitle) aoa.push([`${periodTitle} · 按上级检查问题汇总`])
-  aoa.push(g.header)
-  if (!g.hasIssueLib) {
-    aoa.push(['本期标准表未下发上级检查问题清单，无法按问题汇总；请使用「明细平铺」导出。'])
-  } else {
-    g.groups.forEach((row) => aoa.push([...row.info, row.merged, row.unitCount]))
-  }
+  if (periodTitle) aoa.push([`${periodTitle} · ${g.mode === 'issue' ? '按上级检查问题汇总' : '按排查单位汇总'}`])
+  aoa.push(columns)
+  g.groups.forEach((x) => aoa.push(x.cells))
   const ws = xlsx.utils.aoa_to_sheet(aoa)
-  const sumIdx = g.header.length - 2
   const sumLetter = colLetter(sumIdx)
-  ws['!cols'] = g.header.map((c, i) => (
-    i === sumIdx ? { wch: 86 } :
-    i === g.header.length - 1 ? { wch: 12 } :
-    { wch: Math.min(46, Math.max(12, String(c).length * 2 + 8)) }
-  ))
-  // 汇总列自动换行 + 按内容估算行高，导出后无需再手工排版
+  ws['!cols'] = columns.map((c, i) => (i === sumIdx
+    ? { wch: 86 }
+    : { wch: Math.min(46, Math.max(12, String(c).length * 2 + 8)) }))
   Object.keys(ws).forEach((addr) => {
     if (!/^[A-Z]+\d+$/.test(addr)) return
     if (addr.replace(/\d+/g, '') !== sumLetter) return
@@ -577,19 +832,27 @@ function buildIssueGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
     hpt: i < 2 ? 26 : Math.min(300, 20 + String(row[sumIdx] || '').split('\n').length * 15),
   }))
   const wb = xlsx.utils.book_new()
-  xlsx.utils.book_append_sheet(wb, ws, '按问题汇总')
-  // 未对应下发问题的原始明细单独成 sheet，避免丢数据
+  xlsx.utils.book_append_sheet(wb, ws, g.mode === 'issue' ? '按问题汇总' : '按单位汇总')
   if (g.unmatched && g.unmatched.length) {
-    const cols = ['填报单位', '上报人', ...(def.columns || [])]
+    const cols = ['填报单位', '上报人', ...columns]
     const a2 = [cols]
     g.unmatched.forEach(({ r, obj, unit }) => {
-      a2.push([unit, r.uploader_name || '', ...(def.columns || []).map((c) => cleanCell(obj[c]))])
+      a2.push([unit, r.uploader_name || '', ...columns.map((c) => cleanCell(obj[c]))])
     })
     const ws2 = xlsx.utils.aoa_to_sheet(a2)
     ws2['!cols'] = cols.map((c) => ({ wch: Math.min(40, Math.max(12, String(c).length * 2 + 6)) }))
     xlsx.utils.book_append_sheet(wb, ws2, '其他明细')
   }
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', cellStyles: true })
+}
+function L_summaryColIndex(def, g) {
+  const i = (def.columns || []).indexOf(g.summaryColumn)
+  return i >= 0 ? i : Math.max(0, (def.columns || []).length - 1)
+}
+
+/** 兼容旧调用名 */
+function buildIssueGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
+  return buildGroupedWorkbook(def, rows, periodTitle, reportedUnits)
 }
 
 // ─── 最小 ZIP 写入器 ───────────────────────────────────────────────────────
@@ -740,7 +1003,8 @@ module.exports = {
   fmtDT, cleanCell, normDateText, detectHeaderRow, normalizeColumns,
   parseStandardWorkbook, parseFilledWorkbook,
   buildTemplateWorkbook, buildBlankWorkbook,
-  buildSummaryWorkbook, buildSummaryFromTemplate, buildPlainSummaryWorkbook,
-  buildIssueGrouped, buildIssueGroupedWorkbook, resolveIssueLayout,
+  buildSummaryWorkbook, buildSummaryFromTemplate, applyBodyRowsToTemplate, buildPlainSummaryWorkbook,
+  buildIssueGrouped, buildIssueGroupedWorkbook,
+  buildGroupedSummaryFromTemplate, buildGroupedWorkbook, resolveIssueLayout,
   buildFormSummaryWorkbook, buildMonthlyStatWorkbook,
 }

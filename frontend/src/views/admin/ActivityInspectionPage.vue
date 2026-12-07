@@ -119,30 +119,32 @@
         </p>
 
         <div class="detail-tabs">
-          <button :class="{ on: tab === 'grouped' }" @click="tab = 'grouped'">按问题汇总（{{ detail.grouped?.groups?.length || 0 }}）</button>
+          <button :class="{ on: tab === 'grouped' }" @click="tab = 'grouped'">{{ detail.grouped?.mode === 'unit' ? '按单位汇总' : '按问题汇总' }}（{{ detail.grouped?.groups?.length || 0 }}）</button>
           <button :class="{ on: tab === 'summary' }" @click="tab = 'summary'">明细平铺（{{ detail.rows?.length || 0 }}）</button>
           <button :class="{ on: tab === 'reported' }" @click="tab = 'reported'">已报单位（{{ detail.stats?.reported?.length || 0 }}）</button>
           <button :class="{ on: tab === 'unreported' }" @click="tab = 'unreported'">未报单位（{{ detail.stats?.unreported?.length || 0 }}）</button>
         </div>
 
         <div v-if="tab === 'grouped'" class="summary-wrap">
-          <div v-if="!detail.grouped?.hasIssueLib" class="empty-cell">
-            本期标准表未下发「上级检查问题清单」（属于各单位自查自报），无法按问题汇总。<br />请切换到「明细平铺」查看全部填报行。
-          </div>
-          <div v-else-if="!detail.grouped?.groups?.length" class="empty-cell">暂无填报数据</div>
+          <p class="summary-mode">
+            {{ detail.grouped?.mode === 'unit'
+              ? '本期标准表未下发上级检查问题清单，已按排查单位排序汇总：一个单位一行，该单位全部自查问题合并进一个单元格。'
+              : '已按上级检查问题汇总：一个问题一行，各单位自查问题合并进一个单元格；该问题无自查问题时写明「该问题无自查问题」。' }}
+          </p>
+          <div v-if="!detail.grouped?.groups?.length" class="empty-cell">暂无填报数据</div>
           <div v-else class="table-scroll">
             <table class="data-table compact">
               <thead><tr><th v-for="h in detail.grouped.header" :key="h">{{ h }}</th></tr></thead>
               <tbody>
                 <tr v-for="(g, i) in detail.grouped.groups" :key="i">
-                  <td v-for="(v, j) in g.info" :key="j"><strong v-if="j === 1">{{ v }}</strong><span v-else>{{ v }}</span></td>
+                  <td v-for="(v, j) in g.info" :key="j"><strong v-if="detail.grouped?.mode === 'issue' ? j === 1 : j === 0">{{ v }}</strong><span v-else>{{ v }}</span></td>
                   <td class="cell-merged">{{ g.merged }}</td>
-                  <td>{{ g.unitCount }}</td>
+                  <td>{{ g.count }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p v-if="detail.grouped?.unmatchedCount" class="summary-note">
+          <p v-if="detail.grouped?.mode === 'issue' && detail.grouped?.unmatchedCount" class="summary-note">
             注：{{ detail.grouped.unmatchedCount }} 行未对应到下发问题（示例行 / 单位自定义问题），已归入「其他（未对应下发问题）」组，导出时另附「其他明细」表。
           </p>
         </div>
@@ -184,7 +186,7 @@
         <div class="modal-actions">
           <button class="btn btn-outline" @click="downloadTemplate(false)">下载标准表</button>
           <button class="btn btn-outline" @click="downloadTemplate(true)">下载空白模板</button>
-          <button class="btn btn-primary" @click="exportGrouped"><Icon name="download" :size="16" /> 导出按问题汇总</button>
+          <button class="btn btn-primary" @click="exportGrouped"><Icon name="download" :size="16" /> 导出{{ detail.grouped?.mode === 'unit' ? '按单位汇总' : '按问题汇总' }}（原表格式）</button>
           <button class="btn btn-outline" @click="exportOne(detail.period)"><Icon name="download" :size="16" /> 导出明细（原版式）</button>
           <button class="btn btn-outline" @click="showDetail = false">关闭</button>
         </div>
@@ -313,8 +315,8 @@ async function openDetail(p) {
     detail.rows = d.rows || []
     detail.grouped = d.grouped || null
     detail.stats = d.stats || {}
-    // 有下发问题清单时默认展示「按问题汇总」，否则退回原来的明细平铺
-    tab.value = detail.grouped?.hasIssueLib ? 'grouped' : 'summary'
+    // 两种模式都有汇总视图（按问题 / 按单位），默认展示汇总
+    tab.value = detail.grouped ? 'grouped' : 'summary'
     showDetail.value = true
   } catch (e) { showToast(errMsg(e), 'error') }
 }
@@ -327,9 +329,10 @@ async function exportOne(p) {
 }
 async function exportGrouped() {
   if (!detail.period?.id) return
+  const label = detail.grouped?.mode === 'unit' ? '按单位汇总' : '按问题汇总'
   try {
-    await exportPeriodSummary(detail.period.id, detail.period.title, 'inspection', 'grouped')
-    showToast('按问题汇总表已导出', 'success')
+    await exportPeriodSummary(detail.period.id, detail.period.title, 'inspection', 'grouped', label)
+    showToast(`${label}表已按上传表格格式导出`, 'success')
   } catch (e) { showToast(errMsg(e), 'error') }
 }
 async function downloadTemplate(blank) {
@@ -417,6 +420,7 @@ onMounted(async () => { await loadPeriods(); await loadReminders() })
 .cell-long { max-width: 320px; white-space: pre-wrap; word-break: break-word; }
 .cell-merged { min-width: 420px; max-width: 620px; white-space: pre-wrap; word-break: break-word; line-height: 1.65; vertical-align: top; }
 .summary-note { font-size: 12px; color: var(--c-text-3); margin: 10px 2px 0; line-height: 1.7; }
+.summary-mode { font-size: 12.5px; color: var(--c-text-2); background: var(--c-surface-2, #f7f8fa); border-left: 3px solid var(--c-primary, #1D6FB8); padding: 8px 12px; margin: 0 0 12px; line-height: 1.7; }
 .unit-list { max-height: 52vh; overflow-y: auto; }
 .unit-row { display: grid; grid-template-columns: 2fr 1.3fr 1fr 1fr; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--c-border, #E6EAF0); font-size: 12.5px; color: var(--c-text); }
 .unit-row em { font-style: normal; color: var(--c-text-3); font-size: 11px; margin-left: 6px; }

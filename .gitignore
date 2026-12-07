@@ -52,3 +52,7 @@ frontend/inject_v.js
 dist_*.tgz
 dist_v*.tgz
 *.tar.gz
+
+# 本地 vite --outDir 全新建目录 / 源码目录内临时备份
+frontend/dist.*/
+*.bak.*

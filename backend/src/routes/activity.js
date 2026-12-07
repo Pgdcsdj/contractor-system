@@ -339,11 +339,25 @@ router.get('/periods/:id/export', async (req, res) => {
          LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
          WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
       )
-      // 新口径：按上级检查问题汇总（一行一问题，所有单位排查情况合并进一个单元格）
+      // 新口径：有上级检查问题列→按问题汇总；无→按排查单位汇总。
+      // 导出一律沿用上传的标准表原版式；拿不到原文件时才退回「原列头」无样式工作簿。
       if (String(req.query.mode || '') === 'grouped') {
         const stats = await store.periodStats(p)
-        xlsxDownload(res, svc.buildIssueGroupedWorkbook(def, rows, p.title, stats && stats.reported),
-          `${p.title}_按问题汇总.xlsx`)
+        const g = svc.buildIssueGrouped(def, rows, stats && stats.reported)
+        const label = g.mode === 'issue' ? '按问题汇总' : '按单位汇总'
+        let buf = null
+        if (p.template_url) {
+          try {
+            const r0 = await fetch(p.template_url)
+            if (!r0.ok) throw new Error(`HTTP ${r0.status}`)
+            const tpl = Buffer.from(await r0.arrayBuffer())
+            buf = svc.buildGroupedSummaryFromTemplate(tpl, def, rows, stats && stats.reported)
+          } catch (e) {
+            console.error('[activity] 汇总表原版式导出失败，退回原列头汇总:', e.message)
+          }
+        }
+        if (!buf) buf = svc.buildGroupedWorkbook(def, rows, p.title, stats && stats.reported)
+        xlsxDownload(res, buf, `${p.title}_${label}.xlsx`)
         return
       }
       // 优先「按上传的标准表原版式」导出：直接拿原文件当模板换数据行
