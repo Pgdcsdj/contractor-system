@@ -387,6 +387,211 @@ function buildPlainSummaryWorkbook(def, rows, periodTitle) {
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' })
 }
 
+// ─── 按「上级检查问题」汇总 ───────────────────────────────────────────────
+/**
+ * 背景：类比排查标准表通常是「前面若干列 = 上级检查问题原文，后面若干列 = 各单位填报的排查情况」。
+ * 原来的汇总把所有单位的明细行 UNION 平铺，同一个上级检查问题会重复出现多行，
+ * 不便于回答「某个问题各单位都排查出了什么」。
+ *
+ * 新口径：一行 = 一个上级检查问题；该问题下所有单位填报的排查情况合并进同一个单元格
+ * （每单位一段、带单位名），并列出「已报但未反馈该问题」的单位。
+ *
+ * 全自适应，不写死列名（每期标准表格式都不同）：
+ *  - 问题锚点列：优先 问题归纳/对照排查/上级检查/检查问题/问题清单，退化到 隐患描述/问题描述 等；
+ *    且该列在下发问题库 templateRows 中至少有 2 个不同非空值，才认定本期「下发了上级检查问题清单」。
+ *  - 问题信息列：序号 + 列名含 问题归纳/对照排查/上级检查/检查问题/问题清单/验证责任/
+ *    问题分类/违反条款/隐患类别/案例/通报 的列（按原样展示，取下发问题库原值）。
+ *  - 排查情况列：其余列。每个单位在这些列上的非空内容按「列名：值」拼成一段。
+ *  - 分组键：回填行「问题锚点列」归一文本；命中下发问题库 → 归入该问题；
+ *    未命中 → 单列「其他（未对应下发问题）」组，并在导出里附「其他明细」sheet，不丢数据。
+ *  - 下发问题库里有、但没有任何单位反馈的问题，仍占一行，单元格标「本期无单位反馈」。
+ */
+const ISSUE_ANCHOR_RES = [
+  /问题归纳/, /对照排查/, /上级检查/, /检查问题/, /问题清单/,
+  /隐患.*描述/, /问题描述/, /检查内容/, /不符合项/,
+]
+const ISSUE_INFO_RES = [
+  /^序号/, /问题归纳/, /对照排查/, /上级检查/, /检查问题/, /问题清单/,
+  /验证责任/, /问题分类/, /违反条款/, /隐患类别/, /案例/, /通报/,
+]
+function normIssueKey(v) {
+  return cleanCell(v).replace(/\s/g, '').toLowerCase()
+}
+function parseRowJson(r) {
+  try {
+    return typeof r.row_json === 'string' ? JSON.parse(r.row_json || '{}') : (r.row_json || {})
+  } catch (e) { return {} }
+}
+
+/** 识别列布局：问题锚点列 / 问题信息列 / 排查情况列 */
+function resolveIssueLayout(def) {
+  const columns = def.columns || []
+  const tpl = def.templateRows || []
+  let anchor = -1
+  for (const re of ISSUE_ANCHOR_RES) {
+    const i = columns.findIndex((c) => re.test(c))
+    if (i >= 0) { anchor = i; break }
+  }
+  const tplKeys = []
+  if (anchor >= 0) {
+    for (const row of tpl) {
+      const k = normIssueKey((row || [])[anchor])
+      if (k) tplKeys.push(k)
+    }
+  }
+  const distinct = new Set(tplKeys).size
+  // 至少 2 行、2 个不同问题，才算下发了问题清单（期次只有「例」行时视为自查自报，不分组）
+  const hasIssueLib = anchor >= 0 && tpl.length >= 2 && distinct >= 2
+  const infoIdx = []
+  columns.forEach((c, i) => { if (ISSUE_INFO_RES.some((re) => re.test(c))) infoIdx.push(i) })
+  if (anchor >= 0 && !infoIdx.includes(anchor)) infoIdx.push(anchor)
+  infoIdx.sort((a, b) => a - b)
+  const infoColumns = infoIdx.map((i) => columns[i])
+  const detailIdx = columns.map((_, i) => i).filter((i) => !infoIdx.includes(i))
+  return { columns, tpl, anchor, hasIssueLib, infoIdx, infoColumns, detailIdx }
+}
+
+/**
+ * 组装「按上级检查问题汇总」数据（页面预览与导出共用）
+ * @param {Object} def      标准表定义 columns_json
+ * @param {Array}  rows     t_activity_row JOIN t_activity_record 的结果（含 row_json / unit_name）
+ * @param {Array}  reportedUnits 已报单位列表（用于标注「已报但未反馈该问题」）
+ */
+function buildIssueGrouped(def, rows, reportedUnits) {
+  const L = resolveIssueLayout(def)
+  const { columns, tpl, anchor, hasIssueLib, infoIdx, infoColumns, detailIdx } = L
+  const reported = (Array.isArray(reportedUnits) ? reportedUnits : [])
+    .map((u) => String(u.unit_name || u.name || u.unit || '').trim()).filter(Boolean)
+
+  // 下发问题库 → 分组骨架（顺序按 templateRows，保证全部问题都在）
+  const issueMap = new Map()
+  const issues = []
+  if (hasIssueLib) {
+    tpl.forEach((row, ri) => {
+      const key = normIssueKey((row || [])[anchor])
+      if (!key || issueMap.has(key)) return
+      const g = {
+        key,
+        info: infoIdx.map((i) => cleanCell((row || [])[i])),
+        units: new Map(),
+        isOther: false,
+        tplNo: ri + 1,
+      }
+      issueMap.set(key, g)
+      issues.push(g)
+    })
+  }
+  const anchorInInfo = infoIdx.indexOf(anchor)
+  const other = {
+    key: '__other__',
+    info: infoColumns.map((_, i) => (i === anchorInInfo ? '其他（未对应下发问题）' : (i === 0 ? '—' : ''))),
+    units: new Map(),
+    isOther: true,
+    tplNo: 0,
+  }
+
+  const unmatched = []
+  rows.forEach((r) => {
+    const obj = parseRowJson(r)
+    const unit = String(r.unit_name || '').trim() || '未标注单位'
+    const key = anchor >= 0 ? normIssueKey(obj[columns[anchor]]) : ''
+    let g = (key && issueMap.get(key)) || null
+    if (!g) {
+      if (!hasIssueLib) return     // 本期没下发问题清单 → 不分组，调用方降级为明细平铺
+      g = other
+      unmatched.push({ r, obj, unit })
+    }
+    if (!g.units.has(unit)) g.units.set(unit, [])
+    g.units.get(unit).push(obj)
+  })
+  if (hasIssueLib && other.units.size) issues.push(other)
+
+  const header = [...infoColumns, '各单位排查情况汇总', '反馈单位数']
+  const groups = issues.map((g) => {
+    const parts = []
+    const unitNames = [...g.units.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    unitNames.forEach((unit) => {
+      const blocks = g.units.get(unit).map((o) => {
+        const kv = detailIdx
+          .map((i) => [columns[i], cleanCell(o[columns[i]])])
+          .filter(([, v]) => v)
+          .map(([c, v]) => `${c}：${v}`)
+        return kv.length ? kv.join('；') : '（未填写排查情况）'
+      })
+      parts.push(`【${unit}】${blocks.join('  ｜  ')}`)
+    })
+    // 有单位反馈时，才补列「已报但未反馈该问题」的单位，避免误读为「所有单位都没问题」；
+    // 一个单位都没反馈时直接标「本期无单位反馈」，不把应报单位全名单堆进单元格。
+    if (hasIssueLib && !g.isOther && unitNames.length > 0 && reported.length) {
+      const filled = new Set(unitNames)
+      const missing = reported.filter((u) => !filled.has(u))
+      if (missing.length) parts.push(`〔已报未反馈该问题〕${missing.join('、')}`)
+    }
+    return {
+      key: g.key,
+      info: g.info,
+      merged: parts.length ? parts.join('\n') : '本期无单位反馈',
+      unitCount: unitNames.length,
+      isOther: g.isOther,
+    }
+  })
+  return {
+    hasIssueLib,
+    anchorColumn: anchor >= 0 ? columns[anchor] : '',
+    infoColumns,
+    detailColumns: detailIdx.map((i) => columns[i]),
+    header,
+    groups,
+    unmatchedCount: unmatched.length,
+    unmatched,
+  }
+}
+
+/** 导出「按上级检查问题汇总」（一个单元格承载所有单位排查情况） */
+function buildIssueGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
+  const g = buildIssueGrouped(def, rows, reportedUnits)
+  const aoa = []
+  if (periodTitle) aoa.push([`${periodTitle} · 按上级检查问题汇总`])
+  aoa.push(g.header)
+  if (!g.hasIssueLib) {
+    aoa.push(['本期标准表未下发上级检查问题清单，无法按问题汇总；请使用「明细平铺」导出。'])
+  } else {
+    g.groups.forEach((row) => aoa.push([...row.info, row.merged, row.unitCount]))
+  }
+  const ws = xlsx.utils.aoa_to_sheet(aoa)
+  const sumIdx = g.header.length - 2
+  const sumLetter = colLetter(sumIdx)
+  ws['!cols'] = g.header.map((c, i) => (
+    i === sumIdx ? { wch: 86 } :
+    i === g.header.length - 1 ? { wch: 12 } :
+    { wch: Math.min(46, Math.max(12, String(c).length * 2 + 8)) }
+  ))
+  // 汇总列自动换行 + 按内容估算行高，导出后无需再手工排版
+  Object.keys(ws).forEach((addr) => {
+    if (!/^[A-Z]+\d+$/.test(addr)) return
+    if (addr.replace(/\d+/g, '') !== sumLetter) return
+    const cell = ws[addr]
+    if (cell && cell.t === 's') cell.s = { alignment: { wrapText: true, vertical: 'top' } }
+  })
+  ws['!rows'] = aoa.map((row, i) => ({
+    hpt: i < 2 ? 26 : Math.min(300, 20 + String(row[sumIdx] || '').split('\n').length * 15),
+  }))
+  const wb = xlsx.utils.book_new()
+  xlsx.utils.book_append_sheet(wb, ws, '按问题汇总')
+  // 未对应下发问题的原始明细单独成 sheet，避免丢数据
+  if (g.unmatched && g.unmatched.length) {
+    const cols = ['填报单位', '上报人', ...(def.columns || [])]
+    const a2 = [cols]
+    g.unmatched.forEach(({ r, obj, unit }) => {
+      a2.push([unit, r.uploader_name || '', ...(def.columns || []).map((c) => cleanCell(obj[c]))])
+    })
+    const ws2 = xlsx.utils.aoa_to_sheet(a2)
+    ws2['!cols'] = cols.map((c) => ({ wch: Math.min(40, Math.max(12, String(c).length * 2 + 6)) }))
+    xlsx.utils.book_append_sheet(wb, ws2, '其他明细')
+  }
+  return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', cellStyles: true })
+}
+
 // ─── 最小 ZIP 写入器 ───────────────────────────────────────────────────────
 // 为什么不直接用 adm-zip 写回：实测对「带 data descriptor 的源包」（WPS/Excel
 // 导出的表常见 flag 0x808）adm-zip 写出的中央目录偏移是错的，unzip 报
@@ -536,5 +741,6 @@ module.exports = {
   parseStandardWorkbook, parseFilledWorkbook,
   buildTemplateWorkbook, buildBlankWorkbook,
   buildSummaryWorkbook, buildSummaryFromTemplate, buildPlainSummaryWorkbook,
+  buildIssueGrouped, buildIssueGroupedWorkbook, resolveIssueLayout,
   buildFormSummaryWorkbook, buildMonthlyStatWorkbook,
 }

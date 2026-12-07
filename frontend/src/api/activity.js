@@ -72,8 +72,12 @@ function adminDownload(path, filename) {
 export function downloadPeriodTemplate(id, title, blank = false) {
   return adminDownload(`/periods/${id}/template${blank ? '?blank=1' : ''}`, `${title}_${blank ? '空白填报模板' : '标准表'}.xlsx`)
 }
-export function exportPeriodSummary(id, title, type) {
-  return adminDownload(`/periods/${id}/export`, `${title}_${type === 'inspection' ? '类比排查汇总' : '活动记录汇总'}.xlsx`)
+export function exportPeriodSummary(id, title, type, mode = '') {
+  const qs = mode ? `?mode=${encodeURIComponent(mode)}` : ''
+  const suffix = mode === 'grouped'
+    ? '按问题汇总'
+    : (type === 'inspection' ? '类比排查汇总' : '活动记录汇总')
+  return adminDownload(`/periods/${id}/export${qs}`, `${title}_${suffix}.xlsx`)
 }
 
 // ── 公开填报端 ────────────────────────────────────────────────────────────

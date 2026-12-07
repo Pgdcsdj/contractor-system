@@ -316,6 +316,10 @@ router.get('/periods/:id/summary', async (req, res) => {
       period: { id: p.id, title: p.title, period_type: p.period_type, due_at: p.due_at },
       columns: def.columns,
       rows: rows.map((w) => ({ ...w, data: safeJson(w.row_json, {}) })),
+      // 按「上级检查问题」汇总：一行一问题，所有单位排查情况合并进一个单元格
+      grouped: (p.period_type === 'inspection')
+        ? svc.buildIssueGrouped(def, rows, stats && stats.reported)
+        : null,
       stats,
     })
   } catch (e) { fail(res, e) }
@@ -335,6 +339,13 @@ router.get('/periods/:id/export', async (req, res) => {
          LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
          WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
       )
+      // 新口径：按上级检查问题汇总（一行一问题，所有单位排查情况合并进一个单元格）
+      if (String(req.query.mode || '') === 'grouped') {
+        const stats = await store.periodStats(p)
+        xlsxDownload(res, svc.buildIssueGroupedWorkbook(def, rows, p.title, stats && stats.reported),
+          `${p.title}_按问题汇总.xlsx`)
+        return
+      }
       // 优先「按上传的标准表原版式」导出：直接拿原文件当模板换数据行
       let buf = null
       if (p.template_url) {
