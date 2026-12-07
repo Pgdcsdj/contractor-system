@@ -261,6 +261,36 @@ function escXml(v) {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
+/**
+ * 重建 sheet XML 里的 <mergeCells>：
+ *  - 保留 endRow <= headerNo 的前置区合并（红头标题、表头跨列等）
+ *  - 丢弃落在数据区的旧合并（汇总后行数变了，旧合并区会错位）
+ *  - 追加本次汇总的垂直合并块（extraMerges，r 相对数据区首行）
+ * 若新旧都没有合并，直接清掉 <mergeCells> 节点。
+ */
+function replaceMergeCells(xml, headerNo, extraMerges) {
+  const refs = []
+  const old = /<mergeCells\b[^>]*\/>|<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/.exec(xml)
+  if (old && old[1]) {
+    const re = /<mergeCell\b[^>]*\bref="([A-Z]+\d+):([A-Z]+\d+)"[^>]*\/?>/g
+    let m
+    while ((m = re.exec(old[1]))) {
+      const endRow = Number((/(\d+)$/.exec(m[2]) || [])[1] || 0)
+      if (endRow <= headerNo) refs.push(`${m[1]}:${m[2]}`)
+    }
+  }
+  ;(extraMerges || []).forEach((mg) => {
+    const r1 = headerNo + 1 + (mg.s.r || 0)
+    const r2 = headerNo + 1 + (mg.e.r || 0)
+    if (mg.s.c === mg.e.c && r1 === r2) return
+    refs.push(`${colLetter(mg.s.c)}${r1}:${colLetter(mg.e.c)}${r2}`)
+  })
+  const node = refs.length
+    ? `<mergeCells count="${refs.length}">${refs.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>`
+    : ''
+  return xml.replace(/<mergeCells\b[^>]*\/>|<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, () => node)
+}
+
 /** 从一行 <row> 里抽 { 列字母: 样式号 s } */
 function rowCellStyles(rowXml) {
   const map = {}
@@ -397,7 +427,7 @@ function injectXlsxStyles(base, cfg) {
  * 输出为 .xlsx；若需 100% 保留原 .xls 的像素级版式，把标准表另存为 .xlsx
  * 重新上传即可自动走 applyBodyRowsToTemplate 的字节级保真路径。
  */
-function applyBodyRowsToXls(templateBuffer, def, bodyRows) {
+function applyBodyRowsToXls(templateBuffer, def, bodyRows, extraMerges) {
   const wb = xlsx.read(templateBuffer, { type: 'buffer', cellDates: true })
   const sheetName = wb.SheetNames[0]
   const ws = wb.Sheets[sheetName]
@@ -431,6 +461,12 @@ function applyBodyRowsToXls(templateBuffer, def, bodyRows) {
       e: { r: m.e.r, c: Math.min(m.e.c, n - 1) },
     }))
     .filter((m) => m.s.c <= m.e.c && m.s.r <= m.e.r)
+  // 追加本次汇总的垂直合并块（extraMerges 的 r 相对数据区首行 → 转成绝对 0-based 行号）
+  ;(extraMerges || []).forEach((mg) => {
+    const s = headerNo + (mg.s.r || 0)
+    const e = headerNo + (mg.e.r || 0)
+    merges.push({ s: { r: s, c: mg.s.c }, e: { r: e, c: mg.e.c } })
+  })
 
   // 列宽：按列名 + 各列内容估算（中文按 2 个宽度单位），汇总列自然撑宽。
   // 只按数据行估算 —— 红头标题合并整行、文字很长，若参与会把「序号」列也撑宽。
@@ -472,9 +508,9 @@ function applyBodyRowsToXls(templateBuffer, def, bodyRows) {
   return injectXlsxStyles(base, { outAoa, n, headerNo, colWidths, rowHeights, merges })
 }
 
-function applyBodyRowsToTemplate(templateBuffer, def, bodyRows) {
+function applyBodyRowsToTemplate(templateBuffer, def, bodyRows, extraMerges) {
   // 老 .xls（OLE2）无法字节级改写，走「读结构重建等效 xlsx」分支
-  if (isOle2Xls(templateBuffer)) return applyBodyRowsToXls(templateBuffer, def, bodyRows)
+  if (isOle2Xls(templateBuffer)) return applyBodyRowsToXls(templateBuffer, def, bodyRows, extraMerges)
   const AdmZip = require('adm-zip')
   const zip = new AdmZip(templateBuffer)
   const entry = zip.getEntries()
@@ -533,6 +569,8 @@ function applyBodyRowsToTemplate(templateBuffer, def, bodyRows) {
   xml = xml.replace(/<sheetData\b[^>]*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/, () => sheetData)
   // dimension 同步，避免 Excel 打开时选区异常
   xml = xml.replace(/<dimension\b[^>]*\/>/, () => `<dimension ref="A1:${colLetter(n - 1)}${lastRowNo}"/>`)
+  // 合并单元格：保留表头及以上的前置区合并，丢弃旧数据区合并，写入本次汇总的垂直合并块
+  xml = replaceMergeCells(xml, headerNo, extraMerges)
 
   // 用自建 zip 写出（adm-zip 对本类源包写回会破坏中央目录，见 buildZip 注释）
   const parts = []
@@ -799,10 +837,102 @@ function buildIssueGrouped(def, rows, reportedUnits) {
   }
 }
 
+// ─── 汇总导出版式 B：明细行 + 前几列垂直合并（用户手工表口径）──────────────
+/**
+ * 2026-12-08 用户澄清后的定稿版式：
+ * 「前面上级检查的几列是合并好几行，后面自查的各自几行；其他格式按照原表格。」
+ * 即：不做「一行一问题 + 自查合并进一个单元格」，而是**保留每一条自查明细行**，
+ * 按上级检查问题分组排序，让同问题的明细行连续，然后只对「上级检查问题信息列」
+ * 做真正的 Excel 垂直合并（mergeCells），其余列逐行独立。
+ *
+ * 合并列判定（不写死列名）：命中 ISSUE_MERGE_RES 的列 —— 问题归纳 / 对照排查 /
+ * 上级检查 / 检查问题 / 问题清单 / 验证责任 / 责任部门…。
+ * 明确排除：序号、问题分类/隐患类别、以及全部自查列（问题描述/排查人/整改…）。
+ *
+ * @returns {{ mode, hasIssueLib, bodyRows: string[][], merges: Array<{s:{r,c},e:{r,c}}>,
+ *             groupCount, detailRows, anchorColumn, mergeColumns }}
+ *          merges 的 r/c 为 0-based，r 相对「数据区首行」（不含表头）。
+ */
+const ISSUE_MERGE_RES = [
+  /问题归纳/, /对照排查/, /上级检查/, /检查问题/, /问题清单/,
+  /验证责任/, /责任部门/, /检查依据/, /下发问题/,
+]
+
+function buildMergedRows(def, rows, reportedUnits) {
+  const L = resolveIssueLayout(def)
+  const { columns, tpl, anchor, hasIssueLib, seqIdx } = L
+  const n = columns.length
+
+  // 上级检查问题信息列：才参与垂直合并；序号/问题分类/自查列一律不合并
+  const mergeIdx = hasIssueLib
+    ? columns.map((c, i) => i).filter((i) => ISSUE_MERGE_RES.some((re) => re.test(columns[i])))
+    : []
+
+  // 分组顺序：命中下发问题库的按库顺序；未命中（示例行/单位自定义问题）按锚点文本，排最后
+  const order = []
+  const idx = new Map()
+  const put = (key, label) => {
+    if (!key || idx.has(key)) return
+    idx.set(key, order.length)
+    order.push({ key, label })
+  }
+  if (hasIssueLib) {
+    tpl.forEach((r) => put(normIssueKey((r || [])[anchor]), cleanCell((r || [])[anchor])))
+  }
+  const buckets = new Map()
+  rows.forEach((r) => {
+    const obj = parseRowJson(r)
+    const label = cleanCell(obj[columns[anchor]])
+    const key = hasIssueLib
+      ? (normIssueKey(label) || `__self_${normIssueKey(label)}__`)
+      : (String(r.unit_name || '').trim() || '未标注单位')
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(obj)
+    put(key, hasIssueLib ? (label || '其他（未对应下发问题）') : key)
+  })
+  // 无下发问题库时按排查单位中文排序（与 P7 的 B 模式口径一致）
+  if (!hasIssueLib) order.sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+
+  const bodyRows = []
+  const merges = []
+  let groupCount = 0
+  order.forEach((g) => {
+    const list = buckets.get(g.key) || []
+    if (!list.length) return
+    groupCount += 1
+    const start = bodyRows.length
+    list.forEach((obj, j) => {
+      const arr = columns.map((c) => cleanCell(obj[c]))
+      // 组内非首行：合并列清空，Excel 合并区只保留左上角格的值
+      if (j > 0) mergeIdx.forEach((i) => { arr[i] = '' })
+      bodyRows.push(arr)
+    })
+    if (list.length > 1) {
+      mergeIdx.forEach((c) => merges.push({
+        s: { r: start, c }, e: { r: start + list.length - 1, c },
+      }))
+    }
+  })
+
+  // 序号逐行连续编号（与用户手工表 A3/A4/A5 = 1/2/3 一致）
+  if (seqIdx >= 0) bodyRows.forEach((arr, i) => { arr[seqIdx] = String(i + 1) })
+
+  return {
+    mode: hasIssueLib ? 'issue' : 'unit',
+    hasIssueLib,
+    bodyRows,
+    merges,
+    groupCount,
+    detailRows: bodyRows.length,
+    anchorColumn: anchor >= 0 ? columns[anchor] : '',
+    mergeColumns: mergeIdx.map((i) => columns[i]),
+  }
+}
+
 /** 按上传标准表原版式导出汇总表（标题/边框/列宽/合并单元格全部保留） */
 function buildGroupedSummaryFromTemplate(templateBuffer, def, rows, reportedUnits) {
-  const g = buildIssueGrouped(def, rows, reportedUnits)
-  return applyBodyRowsToTemplate(templateBuffer, def, g.groups.map((x) => x.cells))
+  const m = buildMergedRows(def, rows, reportedUnits)
+  return applyBodyRowsToTemplate(templateBuffer, def, m.bodyRows, m.merges)
 }
 
 /**
@@ -810,40 +940,26 @@ function buildGroupedSummaryFromTemplate(templateBuffer, def, rows, reportedUnit
  * 列结构与上传表一致，只是没有红头/边框；汇总列自动换行并估算行高。
  */
 function buildGroupedWorkbook(def, rows, periodTitle, reportedUnits) {
-  const g = buildIssueGrouped(def, rows, reportedUnits)
+  const m = buildMergedRows(def, rows, reportedUnits)
   const columns = def.columns || []
-  const sumIdx = L_summaryColIndex(def, g)
+  const headerNo = Number(def.headerRowIndex || 0) + 1
   const aoa = []
-  if (periodTitle) aoa.push([`${periodTitle} · ${g.mode === 'issue' ? '按上级检查问题汇总' : '按排查单位汇总'}`])
+  if (periodTitle) aoa.push([`${periodTitle} · ${m.mode === 'issue' ? '按上级检查问题汇总' : '按排查单位汇总'}`])
   aoa.push(columns)
-  g.groups.forEach((x) => aoa.push(x.cells))
+  m.bodyRows.forEach((arr) => aoa.push(arr))
   const ws = xlsx.utils.aoa_to_sheet(aoa)
-  const sumLetter = colLetter(sumIdx)
-  ws['!cols'] = columns.map((c, i) => (i === sumIdx
-    ? { wch: 86 }
-    : { wch: Math.min(46, Math.max(12, String(c).length * 2 + 8)) }))
-  Object.keys(ws).forEach((addr) => {
-    if (!/^[A-Z]+\d+$/.test(addr)) return
-    if (addr.replace(/\d+/g, '') !== sumLetter) return
-    const cell = ws[addr]
-    if (cell && cell.t === 's') cell.s = { alignment: { wrapText: true, vertical: 'top' } }
-  })
-  ws['!rows'] = aoa.map((row, i) => ({
-    hpt: i < 2 ? 26 : Math.min(300, 20 + String(row[sumIdx] || '').split('\n').length * 15),
-  }))
-  const wb = xlsx.utils.book_new()
-  xlsx.utils.book_append_sheet(wb, ws, g.mode === 'issue' ? '按问题汇总' : '按单位汇总')
-  if (g.unmatched && g.unmatched.length) {
-    const cols = ['填报单位', '上报人', ...columns]
-    const a2 = [cols]
-    g.unmatched.forEach(({ r, obj, unit }) => {
-      a2.push([unit, r.uploader_name || '', ...columns.map((c) => cleanCell(obj[c]))])
-    })
-    const ws2 = xlsx.utils.aoa_to_sheet(a2)
-    ws2['!cols'] = cols.map((c) => ({ wch: Math.min(40, Math.max(12, String(c).length * 2 + 6)) }))
-    xlsx.utils.book_append_sheet(wb, ws2, '其他明细')
+  ws['!cols'] = columns.map((c) => ({ wch: Math.min(46, Math.max(12, String(c).length * 2 + 8)) }))
+  // 写真正的 Excel 垂直合并（与上传表原版式导出同一口径）
+  if (m.merges.length) {
+    ws['!merges'] = m.merges.map((mg) => ({
+      s: { r: headerNo + mg.s.r, c: mg.s.c },
+      e: { r: headerNo + mg.e.r, c: mg.e.c },
+    }))
   }
-  return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', cellStyles: true })
+  ws['!rows'] = aoa.map((row, i) => ({ hpt: i < 2 ? 26 : 24 }))
+  const wb = xlsx.utils.book_new()
+  xlsx.utils.book_append_sheet(wb, ws, m.mode === 'issue' ? '按问题汇总' : '按单位汇总')
+  return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' })
 }
 function L_summaryColIndex(def, g) {
   const i = (def.columns || []).indexOf(g.summaryColumn)
@@ -1005,6 +1121,6 @@ module.exports = {
   buildTemplateWorkbook, buildBlankWorkbook,
   buildSummaryWorkbook, buildSummaryFromTemplate, applyBodyRowsToTemplate, buildPlainSummaryWorkbook,
   buildIssueGrouped, buildIssueGroupedWorkbook,
-  buildGroupedSummaryFromTemplate, buildGroupedWorkbook, resolveIssueLayout,
+  buildMergedRows, buildGroupedSummaryFromTemplate, buildGroupedWorkbook, resolveIssueLayout,
   buildFormSummaryWorkbook, buildMonthlyStatWorkbook,
 }

@@ -128,8 +128,8 @@
         <div v-if="tab === 'grouped'" class="summary-wrap">
           <p class="summary-mode">
             {{ detail.grouped?.mode === 'unit'
-              ? '本期标准表未下发上级检查问题清单，已按排查单位排序汇总：一个单位一行，该单位全部自查问题合并进一个单元格。'
-              : '已按上级检查问题汇总：一个问题一行，各单位自查问题合并进一个单元格；该问题无自查问题时写明「该问题无自查问题」。' }}
+              ? '本期标准表未下发上级检查问题清单，已按排查单位排序：同一单位的自查明细行连续排列。'
+              : '已按上级检查问题排序：同一问题的自查明细逐行保留（不合并内容）；导出时上级检查问题信息列按问题垂直合并，后面自查列保持逐行独立。' }}
           </p>
           <div v-if="!detail.grouped?.groups?.length" class="empty-cell">暂无填报数据</div>
           <div v-else class="table-scroll">
@@ -186,7 +186,7 @@
         <div class="modal-actions">
           <button class="btn btn-outline" @click="downloadTemplate(false)">下载标准表</button>
           <button class="btn btn-outline" @click="downloadTemplate(true)">下载空白模板</button>
-          <button class="btn btn-primary" @click="exportGrouped"><Icon name="download" :size="16" /> 导出{{ detail.grouped?.mode === 'unit' ? '按单位汇总' : '按问题汇总' }}（原表格式）</button>
+          <button class="btn btn-primary" @click="exportGrouped"><Icon name="download" :size="16" /> 导出{{ detail.grouped?.mode === 'unit' ? '按单位排序' : '按问题合并' }}明细（原表格式）</button>
           <button class="btn btn-outline" @click="exportOne(detail.period)"><Icon name="download" :size="16" /> 导出明细（原版式）</button>
           <button class="btn btn-outline" @click="showDetail = false">关闭</button>
         </div>
@@ -329,10 +329,10 @@ async function exportOne(p) {
 }
 async function exportGrouped() {
   if (!detail.period?.id) return
-  const label = detail.grouped?.mode === 'unit' ? '按单位汇总' : '按问题汇总'
-  try {
-    await exportPeriodSummary(detail.period.id, detail.period.title, 'inspection', 'grouped', label)
-    showToast(`${label}表已按上传表格格式导出`, 'success')
+    const label = detail.grouped?.mode === 'unit' ? '按单位排序明细' : '按问题合并明细'
+    try {
+      await exportPeriodSummary(detail.period.id, detail.period.title, 'inspection', 'grouped', label)
+      showToast(`${label}表已按上传表格格式导出`, 'success')
   } catch (e) { showToast(errMsg(e), 'error') }
 }
 async function downloadTemplate(blank) {
