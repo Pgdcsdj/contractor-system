@@ -505,8 +505,8 @@ function resolveUnit(raw, unitList) {
     return { matched: false, id: null, unit_name: String(raw ?? '').trim(), internal: true }
   }
   // 1.5) 别名表：历史简称 / 旧名 / 冗余写法 → 在册标准全称
-  //      例：「天然气产销厂通南巴项目组」→「天然气产销厂通南巴项目部」
-  //          「中原井下812队」「中原井下\nSY812队」→「中原井下ZY-812队」
+  //      例（2026-12-07 清单标准名）：「天然气产销厂通南巴项目组」→「天然气产销厂」
+  //          「中原井下ZY-812队」「中原井下\nSY812队」→「中原井下812队」
   //      别名表见 services/unitAlias.js，仅在目标确为在册单位时生效
   const aliasName = lookupAlias(nRaw, 'hazard')
   if (aliasName) {

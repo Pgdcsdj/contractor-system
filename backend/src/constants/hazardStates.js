@@ -40,8 +40,8 @@ const LEVELS = ['重大隐患', '一般隐患']
 // ─── 字典类型枚举 ────────────────────────────────────────────────────────────
 const DICT_TYPES = {
   level:    'level',
-  rectify_unit:       'rectify_unit',       // 整改单位（独立维护）
-  business_dept:      'business_dept',      // 业务部门（复用 t_hazard.business_dept 列）
+  rectify_unit:       'rectify_unit',       // 整改单位（独立字典，2026-12-07 已停用 enabled=0，保留枚举兼容历史数据）
+  business_dept:      'business_dept',      // 业务部门（甲方内设 5 组；录入下拉/筛选/导入匹配仍在用，保持启用）
   business_dept_head: 'business_dept_head', // 业务部门负责人
   center_station:     'center_station',     // 生产场站（位置两级联动 · 录入页下拉源）
   well_site:          'well_site',          // 施工点（位置两级联动 · 录入页下拉源）

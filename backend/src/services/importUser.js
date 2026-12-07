@@ -106,7 +106,8 @@ function matchUnit(raw, list) {
   const nr = normUnit(rawStr)
 
   // 2.5 别名表：历史简称 / 旧名 / 只写到公司层级的写法 → 在册标准全称
-  //     例：「西南钻井」→「西南钻井分公司」；「天然气产销厂」→「天然气产销厂通南巴项目部」
+  //     例（2026-12-07 清单标准名）：「西南钻井」→「西南钻井分公司」；
+  //         「天然气产销厂通南巴项目部」→「天然气产销厂」
   //     见 services/unitAlias.js（personnel 场景比 hazard 多启用「西南钻井」）
   const aliasName = lookupAlias(nr, 'personnel')
   if (aliasName) {

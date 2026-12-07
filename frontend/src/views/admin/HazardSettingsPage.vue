@@ -3,11 +3,8 @@
     <div class="card">
       <div class="header">
         <h2>隐患模块设置</h2>
-        <button class="btn btn-primary" v-if="activeTab !== 'rectify_biz'" @click="openAdd">
+        <button class="btn btn-primary" @click="openAdd">
           + 新增{{ currentTab.label }}
-        </button>
-        <button class="btn btn-primary" v-else @click="openAddBiz">
-          + 新增关联
         </button>
         <button class="btn btn-outline" v-if="isLocationTab" @click="showLocImport = true">导入位置</button>
         <button class="btn btn-outline" v-if="isStationTab" @click="showMapImport = true">按运维明细表回填</button>
@@ -20,7 +17,7 @@
         {{ backfillMsg }}
       </div>
 
-      <!-- 分段 Tab：数组驱动（隐患分类 / 隐患分级 / 责任单位·业务口 / 业务部门负责人） -->
+      <!-- 分段 Tab：数组驱动（隐患分级 / 生产场站 / 施工点 / 隐患排查项目） -->
       <div class="tabs">
         <button
           v-for="t in DICT_TABS"
@@ -33,8 +30,8 @@
         </button>
       </div>
 
-      <!-- 通用字典表：根据 activeTab 渲染 dictMap[activeTab]（责任单位·业务口 用独立关联区） -->
-      <table v-if="activeTab !== 'rectify_biz'" class="data-table">
+      <!-- 通用字典表：根据 activeTab 渲染 dictMap[activeTab] -->
+      <table class="data-table">
         <thead>
           <tr>
             <th>排序</th>
@@ -69,45 +66,6 @@
         </tbody>
       </table>
 
-      <!-- 责任单位·业务口 关联维护区（替换原 整改单位 / 业务部门 两个独立 Tab） -->
-      <div v-else class="biz-link-area">
-        <p class="hint">
-          责任单位与对应业务口（业务归口）关联维护。责任单位取自「网格化管理」单位库，名称须与网格单位完全一致，隐患录入选该单位时才能自动带出业务口与负责人。
-          <span v-if="orphanCount > 0" class="hint-warn">当前有 {{ orphanCount }} 条关联的责任单位在网格单位库中找不到（已停用或改了名），建议重新选择。</span>
-        </p>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>责任单位</th>
-              <th>业务口（业务部门）</th>
-              <th>负责人</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="bizLinksLoading">
-              <td colspan="4" class="empty-cell">加载中…</td>
-            </tr>
-            <tr v-else-if="bizLinks.length === 0">
-              <td colspan="4" class="empty-cell">暂无关联，请新增</td>
-            </tr>
-            <tr v-for="item in bizLinks" :key="item.id">
-              <td>
-                <strong>{{ item.rectify_unit }}</strong>
-                <span v-if="gridStatus(item.rectify_unit).label" class="grid-tag" :class="gridStatus(item.rectify_unit).cls">
-                  {{ gridStatus(item.rectify_unit).label }}
-                </span>
-              </td>
-              <td>{{ item.business_dept || '（无）' }}</td>
-              <td>{{ item.head_name || '（未设）' }}{{ item.head_phone ? ' / ' + item.head_phone : '' }}</td>
-              <td>
-                <button class="action-link" @click="editBizLink(item)">编辑</button>
-                <button class="action-link danger" @click="deleteBizLink(item)">删除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
     </div>
 
     <!-- 新增/编辑弹窗（通用：code / name / sort；默认等级仅 category） -->
@@ -154,45 +112,6 @@
           <button class="btn btn-outline" @click="showForm = false">取消</button>
           <button class="btn btn-primary" @click="handleSave" :disabled="!formCode.trim() || !formName.trim() || saving">
             {{ saving ? '保存中…' : '保存' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 新增关联弹窗（整改单位 + 业务口） -->
-    <div v-if="showBizForm" class="modal-overlay" @click.self="showBizForm = false">
-      <div class="modal">
-        <h3>{{ editingBizId ? '编辑责任单位·业务口关联' : '新增责任单位·业务口关联' }}</h3>
-        <div class="form-group">
-          <label>责任单位（取自网格化管理单位库） <span class="req">*</span></label>
-          <input v-model="unitKeyword" class="form-input unit-search" placeholder="输入关键词筛选，如 70166 / 中原井下" />
-          <select v-model="newRectifyUnit" class="form-input unit-select" size="8">
-            <option value="" disabled>请选择网格单位（可先用上方关键词筛选）</option>
-            <option v-if="legacyUnitOption" :value="legacyUnitOption">{{ legacyUnitOption }}（原值，未在网格库）</option>
-            <optgroup v-for="g in unitGroups" :key="g.level" :label="g.label">
-              <option v-for="u in g.units" :key="u.id" :value="u.unit_name">
-                {{ u.unit_name }}{{ u.grid_l2 ? '（' + u.grid_l2 + '）' : '' }}{{ u.is_active ? '' : '·已停用' }}
-              </option>
-            </optgroup>
-          </select>
-          <p class="field-hint">只能选网格单位库里的名称；若某单位不在列表中，请先到「网格化管理」新增或恢复该单位。带「已停用」的单位不建议再建立新关联。</p>
-        </div>
-        <div class="form-group">
-          <label>业务口（业务归口，可自定义）</label>
-          <input v-model="newBiz" class="form-input" placeholder="如：生产组" />
-        </div>
-        <div class="form-group">
-          <label>负责人姓名</label>
-          <input v-model="newHeadName" class="form-input" placeholder="如：张三" />
-        </div>
-        <div class="form-group">
-          <label>负责人电话</label>
-          <input v-model="newHeadPhone" class="form-input" type="tel" placeholder="11 位手机号（选填）" />
-        </div>
-        <div class="modal-actions">
-          <button class="btn btn-outline" @click="showBizForm = false">取消</button>
-          <button class="btn btn-primary" @click="submitAddBiz" :disabled="!newRectifyUnit.trim() || savingBiz">
-            {{ savingBiz ? '保存中…' : '保存' }}
           </button>
         </div>
       </div>
@@ -259,10 +178,6 @@ import {
   createHazardDict,
   updateHazardDict,
   deleteHazardDict,
-  getRectifyUnitBiz,
-  saveRectifyUnitBiz,
-  deleteRectifyUnitBiz,
-  getContractorUnitOptions,
   importLocationDict,
   importStationMap,
   backfillHazardStation,
@@ -273,10 +188,12 @@ import {
 const LEVELS = ['重大隐患', '一般隐患']
 
 // 字典 Tab 配置（数组驱动；原「整改单位」「业务部门」合并为「整改单位·业务口」关联维护区）
+// 字典 Tab 配置（数组驱动）。
+// 2026-12-07 主数据治理：原「业务口」「责任单位·业务口」两个独立维护入口已废——
+// 责任单位统一以「网格化管理」单位库为准，业务口随单位在网格库维护。
+// 数据（business_dept 字典 / t_rectify_unit_biz 关联）保留，录入页仍可读取自动带出负责人。
 const DICT_TABS = [
   { type: 'level', label: '隐患分级' },
-  { type: 'business_dept', label: '业务口' },
-  { type: 'rectify_biz', label: '责任单位·业务口' },
   { type: 'center_station', label: '生产场站' },
   { type: 'well_site', label: '施工点' },
   { type: 'hazard_investigation_item', label: '隐患排查项目' },
@@ -329,76 +246,6 @@ const title = computed(() => {
   return `${prefix}${currentTab.value.label}`
 })
 
-// ─── 责任单位·业务口 关联区状态 ──────────────────────────────────────────────
-const bizLinks = ref([])
-const bizLinksLoading = ref(false)
-const showBizForm = ref(false)
-const newRectifyUnit = ref('')
-const newBiz = ref('')
-const newHeadName = ref('')
-const newHeadPhone = ref('')
-const editingBizId = ref(null)
-const editingBizOldUnit = ref('')
-const savingBiz = ref(false)
-
-// ─── 网格化单位库（责任单位下拉来源，与「网格化管理」同源 t_contractor_unit）──
-const unitOptions = ref([])
-const unitKeyword = ref('')
-const unitLoading = ref(false)
-
-const unitNameSet = computed(() => new Set(unitOptions.value.map((u) => u.unit_name)))
-
-// 按层级分组（一级~四级），关键词过滤；在册排在前面
-const unitGroups = computed(() => {
-  const kw = unitKeyword.value.trim().toLowerCase()
-  const hit = unitOptions.value.filter(
-    (u) => !kw || String(u.unit_name || '').toLowerCase().includes(kw) || String(u.grid_l2 || '').toLowerCase().includes(kw)
-  )
-  return ['一级', '二级', '三级', '四级', '其他']
-    .map((level) => ({
-      level,
-      label:
-        level === '其他'
-          ? '未标注层级'
-          : `${level}网格（${hit.filter((u) => (u.grid_level || '其他') === level).length}）`,
-      units: hit
-        .filter((u) => (u.grid_level || '其他') === level)
-        .sort((a, b) => Number(b.is_active) - Number(a.is_active)),
-    }))
-    .filter((g) => g.units.length)
-})
-
-// 编辑历史行时，若原值已不在网格库（停用删除/改名），保留一个占位项避免保存时丢值
-const legacyUnitOption = computed(() => {
-  const old = editingBizOldUnit.value
-  if (!old || !unitOptions.value.length) return ''
-  return unitNameSet.value.has(old) ? '' : old
-})
-
-// 关联行与网格单位的对应状态
-function gridStatus(name) {
-  const u = unitOptions.value.find((x) => x.unit_name === name)
-  if (!u) return { label: '未对应网格单位', cls: 'bad' }
-  if (!Number(u.is_active)) return { label: '网格单位已停用', cls: 'muted' }
-  return { label: '', cls: '' }
-}
-
-const orphanCount = computed(
-  () => bizLinks.value.filter((l) => unitOptions.value.length && !unitNameSet.value.has(l.rectify_unit)).length
-)
-
-async function loadUnitOptions() {
-  unitLoading.value = true
-  try {
-    const res = await getContractorUnitOptions()
-    unitOptions.value = res.data?.data || []
-  } catch {
-    unitOptions.value = []
-  } finally {
-    unitLoading.value = false
-  }
-}
-
 // 通用加载某个 type 的字典项
 async function loadType(type) {
   loadingMap[type] = true
@@ -409,20 +256,6 @@ async function loadType(type) {
     dictMap[type] = []
   } finally {
     loadingMap[type] = false
-  }
-}
-
-// 加载整改单位 → 业务口 关联列表
-async function loadBizLinks() {
-  bizLinksLoading.value = true
-  try {
-    const res = await getRectifyUnitBiz()
-    const list = res.data?.data || []
-    bizLinks.value = list
-  } catch {
-    bizLinks.value = []
-  } finally {
-    bizLinksLoading.value = false
   }
 }
 
@@ -495,115 +328,6 @@ function removeItem(item, type) {
     .then(() => loadType(type))
     .catch((e) => alert(e.response?.data?.error || '操作失败'))
 }
-
-// ─── 责任单位·业务口 关联区操作 ──────────────────────────────────────────────
-function openAddBiz() {
-  editingBizId.value = null
-  editingBizOldUnit.value = ''
-  newRectifyUnit.value = ''
-  newBiz.value = ''
-  newHeadName.value = ''
-  newHeadPhone.value = ''
-  unitKeyword.value = ''
-  showBizForm.value = true
-  if (!unitOptions.value.length) loadUnitOptions()
-}
-
-// 编辑关联：打开弹窗并预填
-function editBizLink(item) {
-  editingBizId.value = item.id
-  editingBizOldUnit.value = item.rectify_unit
-  newRectifyUnit.value = item.rectify_unit
-  newBiz.value = item.business_dept || ''
-  newHeadName.value = item.head_name || ''
-  newHeadPhone.value = item.head_phone || ''
-  unitKeyword.value = ''
-  showBizForm.value = true
-  if (!unitOptions.value.length) loadUnitOptions()
-}
-
-// 新增 / 编辑关联：写关联 + 自动补字典（整改单位 / 业务口），再重新加载
-async function submitAddBiz() {
-  const ru = newRectifyUnit.value.trim()
-  if (!ru) {
-    alert('请选择责任单位')
-    return
-  }
-  // 必须与网格单位库一致；仅允许「沿用未在库中的历史原值」
-  if (unitOptions.value.length && !unitNameSet.value.has(ru) && ru !== editingBizOldUnit.value) {
-    alert('责任单位须从网格化管理单位库中选择，请在下拉列表里重新选择')
-    return
-  }
-  savingBiz.value = true
-  try {
-    // 编辑带 id，新增不带；负责人信息一并提交
-    const payload = {
-      rectify_unit: ru,
-      business_dept: newBiz.value || '',
-      head_name: newHeadName.value.trim(),
-      head_phone: newHeadPhone.value.trim(),
-    }
-    if (editingBizId.value) payload.id = editingBizId.value
-    await saveRectifyUnitBiz(payload)
-
-    // 自动补字典：整改单位
-    const ruDict = (await getHazardDict('rectify_unit')).data?.data || []
-    if (editingBizId.value && ru !== editingBizOldUnit.value) {
-      // 编辑且改名：更新旧名对应的字典项，找不到则新建
-      const oldItem = ruDict.find((d) => (d.name || d.code) === editingBizOldUnit.value)
-      if (oldItem) {
-        await updateHazardDict(oldItem.id, { type: 'rectify_unit', code: ru, name: ru })
-      } else {
-        await createHazardDict({ type: 'rectify_unit', code: ru, name: ru, sort_order: 99 })
-      }
-    } else if (!editingBizId.value) {
-      // 新增：不存在则创建
-      if (!ruDict.some((d) => (d.name || d.code) === ru)) {
-        await createHazardDict({ type: 'rectify_unit', code: ru, name: ru, sort_order: 99 })
-      }
-    }
-
-    // 自动补字典：业务口（若已填且不在 business_dept 字典；新增/编辑均适用）
-    if (newBiz.value) {
-      const bizDict = (await getHazardDict('business_dept')).data?.data || []
-      if (!bizDict.some((d) => (d.name || d.code) === newBiz.value)) {
-        await createHazardDict({ type: 'business_dept', code: newBiz.value, name: newBiz.value, sort_order: 99 })
-      }
-    }
-
-    // 重置状态
-    showBizForm.value = false
-    newRectifyUnit.value = ''
-    newBiz.value = ''
-    newHeadName.value = ''
-    newHeadPhone.value = ''
-    editingBizId.value = null
-    editingBizOldUnit.value = ''
-    await loadBizLinks()
-    await loadType('rectify_unit')
-    await loadType('business_dept')
-  } catch (e) {
-    alert(e.response?.data?.error || '操作失败')
-  } finally {
-    savingBiz.value = false
-  }
-}
-
-// 删除关联：仅删关联行，不删字典项
-async function deleteBizLink(item) {
-  if (!confirm(`确定删除关联「${item.rectify_unit} → ${item.business_dept || '（无）'}」？仅删除关联，不删字典项。`)) return
-  try {
-    await deleteRectifyUnitBiz(item.id)
-    await loadBizLinks()
-  } catch (e) {
-    alert(e.response?.data?.error || '操作失败')
-  }
-}
-
-// 切到关联 Tab 时刷新列表（业务口下拉常驻加载）
-watch(activeTab, (val) => {
-  if (val === 'rectify_biz') loadBizLinks()
-})
 
 // ─── 位置字典导入（生产场站 / 施工点，T07） ──────────────────────────────
 const showLocImport = ref(false)
@@ -701,10 +425,8 @@ async function doBackfill() {
 }
 
 onMounted(() => {
-  // 预加载全部字典类型（rectify_biz 是前端虚拟 Tab，走 loadBizLinks，不是后端字典类型）
-  const tasks = DICT_TABS.filter((t) => t.type !== 'rectify_biz').map((t) => loadType(t.type))
-  loadBizLinks()
-  loadUnitOptions()
+  // 预加载全部字典类型（业务口 / 责任单位·业务口 维护入口已废，见 DICT_TABS 注释）
+  const tasks = DICT_TABS.map((t) => loadType(t.type))
   return Promise.all(tasks)
 })
 </script>
