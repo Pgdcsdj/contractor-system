@@ -186,6 +186,8 @@ function parseFilledWorkbook(buffer, def) {
     if (columns.filter((c, idx) => arr[idx] === c).length >= Math.max(2, Math.ceil(n * 0.6))) { skipped += 1; continue }
     const obj = {}
     columns.forEach((c, idx) => { obj[c] = arr[idx] })
+    // 未排查出问题（自查问题列写「无」类占位值）→ 不添加排查记录
+    if (isNoProblemRow(obj, def)) { skipped += 1; continue }
     rows.push(obj)
   }
   return { rows, skipped, headerMatched }
@@ -662,6 +664,29 @@ const SUMMARY_COL_RES = [
 const UNIT_MARK_RE = /单位|基层|井号|队别|队$/
 const NO_SELF_CHECK_TEXT = '该问题无自查问题'
 
+/**
+ * 2026-12-08 用户口径：某队对某上级检查问题没有排查出问题时，
+ * 「直接不添加排查记录，不再增加『无』」。
+ *
+ * 判定：自查问题列（问题描述 / 隐患描述 / 排查情况…）写了「无 / 无此类问题 /
+ * 无问题 / 无隐患 / / …」这类占位值 → 视为未排查出问题，不入库、不进汇总。
+ * 保守起见：问题描述为空、但其它自查列有实质内容的，仍保留（避免误伤填报不规范的行）。
+ */
+const NO_PROBLEM_RE = /^(?:无|无问题|无此类问题|无隐患|无异常(?:情况)?|没有|无相关|不涉及|\/|-|—|N\/A|暂无)[。．.;；]?$/i
+function isNoProblemRow(obj, def) {
+  const columns = (def && def.columns) || []
+  const idx = pickIndex(columns, SUMMARY_COL_RES)
+  if (idx < 0) return false
+  const v = cleanCell(obj[columns[idx]])
+  if (!v) return false
+  return NO_PROBLEM_RE.test(v)
+}
+
+/** 读取层过滤：历史已入库的「无」记录也不进汇总/导出（不物理删库，保留原始留痕） */
+function filterNoProblemRows(rows, def) {
+  return (rows || []).filter((r) => !isNoProblemRow(parseRowJson(r), def))
+}
+
 function normIssueKey(v) {
   return cleanCell(v).replace(/\s/g, '').toLowerCase()
 }
@@ -1122,5 +1147,6 @@ module.exports = {
   buildSummaryWorkbook, buildSummaryFromTemplate, applyBodyRowsToTemplate, buildPlainSummaryWorkbook,
   buildIssueGrouped, buildIssueGroupedWorkbook,
   buildMergedRows, buildGroupedSummaryFromTemplate, buildGroupedWorkbook, resolveIssueLayout,
+  isNoProblemRow, filterNoProblemRows,
   buildFormSummaryWorkbook, buildMonthlyStatWorkbook,
 }

@@ -312,13 +312,16 @@ router.get('/periods/:id/summary', async (req, res) => {
        WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
     )
     const stats = await store.periodStats(p)
+    // 2026-12-08 口径：写「无」类占位值的行视为未排查出问题，不进汇总/导出
+    const effectiveRows = (p.period_type === 'inspection') ? svc.filterNoProblemRows(rows, def) : rows
     ok(res, {
       period: { id: p.id, title: p.title, period_type: p.period_type, due_at: p.due_at },
       columns: def.columns,
-      rows: rows.map((w) => ({ ...w, data: safeJson(w.row_json, {}) })),
-      // 按「上级检查问题」汇总：一行一问题，所有单位排查情况合并进一个单元格
+      rows: effectiveRows.map((w) => ({ ...w, data: safeJson(w.row_json, {}) })),
+      // 页面预览 Tab 用分组视图（buildIssueGrouped: groups/info/merged/count）；
+      // 「明细行 + 垂直合并」只用于导出，不能塞进预览结构。
       grouped: (p.period_type === 'inspection')
-        ? svc.buildIssueGrouped(def, rows, stats && stats.reported)
+        ? svc.buildIssueGrouped(def, effectiveRows, stats && stats.reported)
         : null,
       stats,
     })
@@ -339,11 +342,13 @@ router.get('/periods/:id/export', async (req, res) => {
          LEFT JOIN t_contractor_unit u ON u.id = r.unit_id
          WHERE w.period_id = ? ORDER BY COALESCE(u.unit_name, r.unit_name), w.sort_no, w.id`, [p.id]
       )
+      // 2026-12-08 口径：写「无」类占位值的行视为未排查出问题，不进任何导出
+      const effectiveRows = svc.filterNoProblemRows(rows, def)
       // 新口径：有上级检查问题列→按问题汇总；无→按排查单位汇总。
       // 导出一律沿用上传的标准表原版式；拿不到原文件时才退回「原列头」无样式工作簿。
       if (String(req.query.mode || '') === 'grouped') {
         const stats = await store.periodStats(p)
-        const g = svc.buildIssueGrouped(def, rows, stats && stats.reported)
+        const g = svc.buildIssueGrouped(def, effectiveRows, stats && stats.reported)
         const label = g.mode === 'issue' ? '按问题汇总' : '按单位汇总'
         let buf = null
         if (p.template_url) {
@@ -351,12 +356,12 @@ router.get('/periods/:id/export', async (req, res) => {
             const r0 = await fetch(p.template_url)
             if (!r0.ok) throw new Error(`HTTP ${r0.status}`)
             const tpl = Buffer.from(await r0.arrayBuffer())
-            buf = svc.buildGroupedSummaryFromTemplate(tpl, def, rows, stats && stats.reported)
+            buf = svc.buildGroupedSummaryFromTemplate(tpl, def, effectiveRows, stats && stats.reported)
           } catch (e) {
             console.error('[activity] 汇总表原版式导出失败，退回原列头汇总:', e.message)
           }
         }
-        if (!buf) buf = svc.buildGroupedWorkbook(def, rows, p.title, stats && stats.reported)
+        if (!buf) buf = svc.buildGroupedWorkbook(def, effectiveRows, p.title, stats && stats.reported)
         xlsxDownload(res, buf, `${p.title}_${label}.xlsx`)
         return
       }
@@ -367,12 +372,12 @@ router.get('/periods/:id/export', async (req, res) => {
           const r0 = await fetch(p.template_url)
           if (!r0.ok) throw new Error(`HTTP ${r0.status}`)
           const tpl = Buffer.from(await r0.arrayBuffer())
-          buf = svc.buildSummaryFromTemplate(tpl, def, rows)
+          buf = svc.buildSummaryFromTemplate(tpl, def, effectiveRows)
         } catch (e) {
           console.error('[activity] 原表模板导出失败，退回无样式汇总:', e.message)
         }
       }
-      if (!buf) buf = svc.buildPlainSummaryWorkbook(def, rows, p.title)
+      if (!buf) buf = svc.buildPlainSummaryWorkbook(def, effectiveRows, p.title)
       xlsxDownload(res, buf, `${p.title}_汇总.xlsx`)
     } else {
       const [records] = await pool.query(

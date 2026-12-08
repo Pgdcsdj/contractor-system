@@ -288,16 +288,20 @@ router.post('/rows', async (req, res) => {
       'SELECT COUNT(*) AS cnt FROM t_activity_row WHERE period_id = ? AND unit_id = ?', [p.id, unit.id]
     )
     let sort = cnt
+    let added = 0
     for (const r of rows) {
       const obj = {}
       def.columns.forEach((c) => { obj[c] = svc.cleanCell(r?.[c]) })
       if (!Object.values(obj).some(Boolean)) continue
+      // 未排查出问题（自查问题列写「无」类占位值）→ 不添加排查记录
+      if (svc.isNoProblemRow(obj, def)) continue
       await pool.execute(
         'INSERT INTO t_activity_row (period_id, unit_id, record_id, row_json, sort_no) VALUES (?, ?, ?, ?, ?)',
         [p.id, unit.id, id, JSON.stringify(obj), sort++]
       )
+      added += 1
     }
-    ok(res, { record_id: id, unit_name: unit.unit_name, added: rows.length })
+    ok(res, { record_id: id, unit_name: unit.unit_name, added })
   } catch (e) { fail(res, e, 400) }
 })
 
