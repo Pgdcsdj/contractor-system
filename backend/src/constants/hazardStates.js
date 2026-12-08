@@ -47,6 +47,8 @@ const DICT_TYPES = {
   well_site:          'well_site',          // 施工点（位置两级联动 · 录入页下拉源）
   facility:           'facility',           // 设施（type 技术值保留，UI 已移除）
   hazard_investigation_item: 'hazard_investigation_item', // 隐患排查项目（录入页下拉源，入库为自由文本）
+  // 2026-12-08 隐患分类（导入模板 D 列下拉源；此前模板有该列但未导入、t_hazard.category 全空）
+  category: 'category',
 }
 
 // 合法的字典 type 集合（GET/POST/PATCH/DELETE 统一校验用）

@@ -197,14 +197,15 @@ const DICT_TABS = [
   { type: 'center_station', label: '生产场站' },
   { type: 'well_site', label: '施工点' },
   { type: 'hazard_investigation_item', label: '隐患排查项目' },
+  // 2026-12-08 隐患分类：导入模板 D 列下拉源（字典 type='category'）
+  { type: 'category', label: '隐患分类' },
 ]
 
 const activeTab = ref('level')
-const isCategory = computed(() => activeTab.value === 'category')
 // 生产场站 Tab：额外展示「中心站 / 集气站」两列（用于按中心站统计排名）
 const isStationTab = computed(() => activeTab.value === 'center_station')
-// 表格列数（基数 4：排序/编码/名称/操作；category +1、生产场站 +2）
-const colspan = computed(() => 4 + (isCategory.value ? 1 : 0) + (isStationTab.value ? 2 : 0))
+// 表格列数（基数 4：排序/编码/名称/操作；生产场站 +2）
+const colspan = computed(() => 4 + (isStationTab.value ? 2 : 0))
 
 const dictMap = reactive({})
 const loadingMap = reactive({})

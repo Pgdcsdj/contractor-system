@@ -55,6 +55,8 @@ const IMPORT_FIELDS = [
   // 2026-12-08 视频督查：问题类型 + 问题责任人（一格内多行「角色：姓名」）
   { key: 'issue_type', aliases: ['问题类型', '问题类别', '督查问题类型', '隐患问题类型'] },
   { key: 'responsible_cell', aliases: ['问题责任人', '责任人角色', '问题责任人员', '责任人员及角色'] },
+  // 2026-12-08 隐患分类（模板 D 列，字典 type='category'，软校验：不在字典内保留原值并告警）
+  { key: 'category', aliases: ['隐患分类', '隐患类别'] },
 ]
 
 // 字段 key → 中文名（用于表头模糊识别告警展示）
@@ -79,6 +81,7 @@ const FIELD_LABELS = {
   leader_name: '带班人',
   issue_type: '问题类型',
   responsible_cell: '问题责任人',
+  category: '隐患分类',
 }
 
 // 数字补零
@@ -466,12 +469,23 @@ async function loadDropdownOptions() {
   const [levelRows] = await pool.execute(
     "SELECT name FROM t_hazard_dict WHERE type='level' AND enabled=1 ORDER BY sort_order, id"
   )
+  // 2026-12-08 隐患分类（字典 type='category'；字典为空时返回空数组，模板该列不做下拉）
+  let categoryRows = []
+  try {
+    const [rows] = await pool.execute(
+      "SELECT name FROM t_hazard_dict WHERE type='category' AND enabled=1 ORDER BY sort_order, id"
+    )
+    categoryRows = rows
+  } catch (e) {
+    categoryRows = []
+  }
   const uniq = (arr) => [...new Set(arr.map((v) => String(v == null ? '' : v).trim()).filter(Boolean))]
   return {
     location: uniq(stationRows.map((r) => r.name)),
     item: uniq(itemRows.map((r) => r.name)),
     unit: uniq(unitRows.map((r) => r.unit_name)),
     level: uniq(levelRows.map((r) => r.name)),
+    category: uniq(categoryRows.map((r) => r.name)),
   }
 }
 
@@ -800,6 +814,23 @@ async function cleanRow(row, mapping, ctx) {
   rec.location = rawLocation
   rec.rectify_measures = getVal('rectify_measures')
 
+  // 隐患分类（2026-12-08）：软校验——不在字典内保留原值并告警，不阻断导入
+  // （老台账该列自由填写，硬拦截会导致整表 DICT_UNMATCH 拒收）
+  let rawCategory = getVal('category')
+  if (rawCategory && ctx.dd && ctx.dd.category && ctx.dd.category.length) {
+    const mCat = strictMatch(rawCategory, ctx.dd.category)
+    if (mCat.matched) {
+      rawCategory = mCat.value
+    } else {
+      const sug = strictSuggest(rawCategory, ctx.dd.category)
+      warnings.push(
+        `隐患分类「${rawCategory}」不在设置项字典内，已保留原值` +
+          (sug.length ? `（规范值可能是：${sug.map((s) => '「' + s + '」').join(' 或 ')}）` : '')
+      )
+    }
+  }
+  rec.category = rawCategory
+
   // 场所为硬必填（2026-11-07 业务要求：隐患必须能定位到具体场所/点位）
   if (!rec.location) errors.push('缺少场所')
 
@@ -1036,6 +1067,7 @@ async function parseWorkbook(buffer, originalname = '', opts = {}) {
           contractor_unit_id: rec.contractor_unit_id || null,
           location: rec.location,
           hazard_level: rec.hazard_level,
+          category: rec.category || '',
           description: rec.description,
           rectify_measures: rec.rectify_measures,
           responsible_person: rec.responsible_person,
@@ -1292,12 +1324,12 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
     await loadRules()
 
     const INSERT_SQL = `INSERT INTO t_hazard
-        (hazard_code, contractor_unit_id, unit_name, location, center_station_name, gas_station_name, description, standard_basis, hazard_level, issue_type,
+        (hazard_code, contractor_unit_id, unit_name, location, center_station_name, gas_station_name, description, standard_basis, hazard_level, issue_type, category,
          rectify_measures, responsible_person,
          plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
          reported_by, reported_by_name, report_time, photo_url, rectify_status, closed_at,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
 
     for (const r of validRowObjs) {
       const rec = r.data
@@ -1315,6 +1347,7 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
         rec.standard_basis || '',
         rec.hazard_level || '',
         rec.issue_type || '',
+        rec.category || '',
         rec.rectify_measures || '',
         rec.responsible_person || '',
         planFinish,
@@ -1437,21 +1470,31 @@ async function generateTemplate(options = null) {
     '隐患排查项目', '责任单位', '场所站点', '隐患分类', '隐患等级', '问题描述',
     '整改措施', '整改责任人', '责任人电话', '计划完成时间', '业务归口',
     '业务部门负责人', '是否否决项', '扣分', '初始状态', '标准依据',
-    '违章人姓名', '监护人姓名', '带班人姓名',
     // 2026-12-08 视频督查：问题类型（下拉）+ 问题责任人（一格多行「角色：姓名」）
+    // 旧版「违章人姓名 / 监护人姓名 / 带班人姓名」三列已从模板移除，人员统一写进「问题责任人」。
     '问题类型', '问题责任人',
   ]
-  const sample = [
-    dd.item[0] || '现场检查', dd.unit[0] || '', dd.location[0] || '', '设备',
+  // 两行示例：第 1 行违章问题（三类人员），第 2 行隐患问题（网格员 / 网格长）
+  const sampleViolation = [
+    dd.item[0] || '现场检查', dd.unit[0] || '', dd.location[0] || '',
+    (dd.category && dd.category[0]) || '设备设施',
     dd.level.find((x) => /一般/.test(x)) || '一般隐患',
     '示例：阀门法兰渗漏，需更换密封垫', '更换密封垫，紧固螺栓', '田海川',
     '13800000000', '2026-07-20', '', '', '否', '', '整改中',
     '（可选：留空则按「隐患排查项目」自动匹配依据库）',
-    '', '', '',
     '违章问题', '违章人：王洪明\n监护人：王洪明\n带班人：刁俊彦',
   ]
-  const ws = xlsx.utils.aoa_to_sheet([headers, sample])
-  ws['!cols'] = headers.map((h) => ({ wch: h === '问题描述' || h === '整改措施' ? 34 : Math.max(12, h.length * 2 + 4) }))
+  const sampleHazard = [
+    dd.item[1] || dd.item[0] || '现场检查', dd.unit[1] || dd.unit[0] || '', dd.location[1] || dd.location[0] || '',
+    (dd.category && dd.category[1]) || (dd.category && dd.category[0]) || '设备设施',
+    dd.level.find((x) => /一般/.test(x)) || '一般隐患',
+    '示例：井口防护罩未安装固定', '补装防护罩并紧固螺栓', '张三',
+    '13900000000', '2026-07-25', '', '', '否', '', '整改中',
+    '',
+    '隐患问题', '网格员：**\n网格长：**',
+  ]
+  const ws = xlsx.utils.aoa_to_sheet([headers, sampleViolation, sampleHazard])
+  ws['!cols'] = headers.map((h) => ({ wch: h === '问题描述' || h === '整改措施' || h === '问题责任人' ? 34 : Math.max(12, h.length * 2 + 4) }))
 
   const wb = xlsx.utils.book_new()
   xlsx.utils.book_append_sheet(wb, ws, '隐患导入模板')
@@ -1465,13 +1508,14 @@ async function generateTemplate(options = null) {
     ['隐患排查项目', '建议填', '必须从单元格下拉选择设置项中的规范名称；决定标准依据自动匹配。'],
     ['责任单位', '必填（★）', '必须从单元格下拉选择「网格化管理」在册三/四级单位全称；填写其它值会被拒绝导入并给出建议。'],
     ['隐患等级', '选填', '必须从单元格下拉选择，当前仅「重大隐患 / 一般隐患」两级；留空按「一般隐患」处理。'],
+    ['隐患分类', '选填', '从单元格下拉选择（设备设施 / 电气 / 仪表自动化 / 消防 / 特种设备 / 作业行为 / 安全管理 / 环境保护 / 其他）；选项可在「隐患设置 → 隐患分类」维护。不在字典内的值不会拒绝导入，会保留原值并给出提示。'],
     ['计划完成时间', '建议填', '支持 2026-07-20 / 2026年7月20日 等写法；无法解析时置空并提示。'],
     ['业务归口 / 业务部门负责人', '选填', '按系统字典智能匹配，未命中保留原值。'],
     ['整改进度 / 初始状态', '选填', '填写「已整改/已闭环」的行视为历史闭环，导入时自动跳过。'],
     ['标准依据', '选填', '留空则按「隐患排查项目」自动匹配依据库。'],
     ['问题类型', '视频督查必填', '从下拉选择「违章问题」或「隐患问题」。违章问题对应：违章人/监护人/带班人；隐患问题对应：网格员/网格长。'],
-    ['问题责任人', '视频督查（推荐）', '一格内多行填写，每行「角色：姓名」，如：违章人：王洪明（换行）监护人：王洪明（换行）带班人：刁俊彦。隐患问题则写「网格员：张三」「网格长：李四」。系统按角色分别入库，并核对姓名+责任单位是否已报备；未报备的会在导入结果中汇总提示。'],
-    ['违章人/监护人/带班人', '兼容旧表', '旧版视频督查表用这三列独立填写（只填姓名，不填电话）。新表改用「问题责任人」一列即可；两者并存时以「问题责任人」为准。现场检查可不填。'],
+    ['问题责任人', '视频督查必填', '一格内多行填写，每行「角色：姓名」。违章问题示例：违章人：王洪明（换行）监护人：王洪明（换行）带班人：刁俊彦；隐患问题示例：网格员：**（换行）网格长：**（** 需替换为真实姓名）。系统按角色分别入库，并核对「姓名+责任单位」是否已在人员清单报送；未报备的会在导入结果中汇总提示。'],
+    ['（旧三列）违章人姓名/监护人姓名/带班人姓名', '已取消', '新版模板不再有这三列，人员统一写进「问题责任人」。历史旧表仍可导入：没有「问题责任人」列时，系统会自动回退读取这三列。'],
     ['', '', ''],
     ['重要', '', '表内下拉选项来自系统设置；若下拉为空或需更新，请到对应设置页维护后，重新下载本模板。'],
     ['说明', '', '每个 sheet 的第一行须为表头；sheet 名视为「隐患排查项目」时以表内该列为准。'],
@@ -1481,13 +1525,14 @@ async function generateTemplate(options = null) {
   ws2['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 78 }]
   xlsx.utils.book_append_sheet(wb, ws2, '填写说明')
 
-  // 隐藏字典 sheet：A=隐患排查项目 B=责任单位 C=场所站点 D=隐患等级
-  const cols = [dd.item, dd.unit, dd.location, dd.level]
-  const dictAoa = [['隐患排查项目', '责任单位', '场所站点', '隐患等级']]
+  // 隐藏字典 sheet：A=隐患排查项目 B=责任单位 C=场所站点 D=隐患等级 E=隐患分类
+  const catList = dd.category || []
+  const cols = [dd.item, dd.unit, dd.location, dd.level, catList]
+  const dictAoa = [['隐患排查项目', '责任单位', '场所站点', '隐患等级', '隐患分类']]
   const maxLen = Math.max(...cols.map((c) => c.length), 1)
   for (let i = 0; i < maxLen; i++) dictAoa.push(cols.map((c) => c[i] || ''))
   const ws3 = xlsx.utils.aoa_to_sheet(dictAoa)
-  ws3['!cols'] = [{ wch: 26 }, { wch: 38 }, { wch: 24 }, { wch: 14 }]
+  ws3['!cols'] = [{ wch: 26 }, { wch: 38 }, { wch: 24 }, { wch: 14 }, { wch: 16 }]
   xlsx.utils.book_append_sheet(wb, ws3, '_选项字典')
 
   const raw = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' })
@@ -1500,6 +1545,7 @@ async function generateTemplate(options = null) {
     ['DD_LOCATION', 3, dd.location.length],
     ['DD_LEVEL', 4, dd.level.length],
   ]
+  if (catList.length) dnDefs.push(['DD_CATEGORY', 5, catList.length])
   const definedNamesXml = '<definedNames>' + dnDefs
     .map(([nm, col, n]) => `<definedName name="${nm}">'_选项字典'!$${colLetter(col)}$2:$${colLetter(col)}$${Math.max(2, n + 1)}</definedName>`)
     .join('') + '</definedNames>'
@@ -1512,15 +1558,17 @@ async function generateTemplate(options = null) {
   workbookXml = workbookXml.replace(/(<sheet name="_选项字典"[^>]*?)(\/>)/, '$1 state="hidden"$2')
   zip.updateFile('xl/workbook.xml', Buffer.from(workbookXml, 'utf8'))
 
-  // dataValidations：A/B/C/E 四列，第 2~1200 行
+  // dataValidations：A/B/C/D/E 五列字典下拉 + Q 列问题类型内联下拉，第 2~1200 行
   const rules = [
     ['A', 'DD_ITEM', '请从下拉选择「隐患排查项目」'],
     ['B', 'DD_UNIT', '请从下拉选择「责任单位」（网格化在册单位）'],
     ['C', 'DD_LOCATION', '请从下拉选择「场所站点」（生产场站/施工点）'],
     ['E', 'DD_LEVEL', '请从下拉选择「隐患等级」'],
-    // 2026-12-08 视频督查问题类型（T列，内联列表，不依赖字典表）
-    ['T', '"违章问题,隐患问题"', '请从下拉选择「违章问题」或「隐患问题」'],
+    // 2026-12-08 视频督查问题类型（Q列，内联列表，不依赖字典表）
+    ['Q', '"违章问题,隐患问题"', '请从下拉选择「违章问题」或「隐患问题」'],
   ]
+  // 隐患分类（D列）：字典为空时不注入下拉，避免出现空下拉误导用户
+  if (catList.length) rules.push(['D', 'DD_CATEGORY', '请从下拉选择「隐患分类」'])
   const dvXml = '<dataValidations count="' + rules.length + '">' + rules
     .map(([col, nm, tip]) => `<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorTitle="取值不在字典内" error="${xmlEscape(tip)}" promptTitle="规范录入" prompt="${xmlEscape(tip)}" sqref="${col}2:${col}1200"><formula1>${nm}</formula1></dataValidation>`)
     .join('') + '</dataValidations>'

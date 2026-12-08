@@ -527,6 +527,36 @@ async function autoMigrate() {
       }
     }
 
+    // 5.68 扩展 t_hazard_dict.type 枚举（追加 category 隐患分类）+ 一次性预置
+    //     幂等：仅当 ENUM 未含 category 时才 ALTER；种子与 ALTER 同一次执行，
+    //     后续用户在设置页删改不会被重启回弹（与 level 的强制 upsert 相反）。
+    {
+      const [enumRows3] = await pool.execute(
+        `SELECT COLUMN_TYPE FROM information_schema.columns
+          WHERE table_schema = DATABASE() AND table_name = 't_hazard_dict' AND column_name = 'type'`
+      )
+      if (enumRows3.length && !/category/.test(enumRows3[0].COLUMN_TYPE)) {
+        console.log('[migrate] 正在扩展 t_hazard_dict.type 枚举（隐患分类）...')
+        await pool.execute(
+          "ALTER TABLE t_hazard_dict MODIFY COLUMN type ENUM('level','rectify_unit','business_dept','business_dept_head','center_station','well_site','facility','hazard_investigation_item','category') NOT NULL COMMENT '字典类型'"
+        )
+        const SEED_CATEGORIES = [
+          '设备设施', '电气', '仪表自动化', '消防', '特种设备',
+          '作业行为', '安全管理', '环境保护', '其他',
+        ]
+        for (let ci = 0; ci < SEED_CATEGORIES.length; ci++) {
+          const name = SEED_CATEGORIES[ci]
+          await pool.execute(
+            `INSERT INTO t_hazard_dict (type, code, name, sort_order, enabled)
+              SELECT 'category', ?, ?, ?, 1 FROM DUAL
+              WHERE NOT EXISTS (SELECT 1 FROM t_hazard_dict WHERE type='category' AND code=?)`,
+            [name, name, ci + 1, name]
+          )
+        }
+        console.log('[migrate] ✅ t_hazard_dict.type 枚举扩展完成（隐患分类，已预置 ' + SEED_CATEGORIES.length + ' 项）')
+      }
+    }
+
     // 5.66 种子：9 个隐患排查项目（与 9 个 sheet 标题逐字一致，保证导出筛选命中）+ 中心站
     const SEED_INVESTIGATION_ITEMS = [
       '主题交流会问题', '钢格栅隐患专项排查', '前期遗留问题', '操作台问题', '井口防护罩安装',
