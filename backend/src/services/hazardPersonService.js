@@ -290,51 +290,134 @@ async function searchCandidates(params = {}) {
 
 /**
  * 2026-12-08 视频督查：解析「问题责任人」单元格（一格内多行「角色：姓名」）。
- * 支持格式（每行一条）：
+ * 标准格式（每行一条）：
  *   违章人：王洪明
  *   监护人：王洪明
  *   带班人：刁俊彦
- * 分隔符兼容：中文/英文冒号、「:」「：」、中文顿号/分号/换行；也兼容「违章人 王洪明」空格分隔。
+ *
+ * 2026-12-08.9 容错增强（真实台账实测）：
+ *   1. 分隔符除中/英冒号外，额外接受半角/全角分号（`网格长;史建立`）
+ *   2. 允许「多条挤在同一行、中间没换行」（`网格员：董松圈网格长;王伟超`、
+ *      `违章人：王洪明监护人：王洪明`）：按角色关键词边界切分，而不是按行切分
+ *   3. 严格模式没解析全必填角色时，再用「角色+空格」宽松模式补一次（`网格长 史建立`）
+ *
  * @param {string} text 单元格原文
  * @param {string} issueType '违章问题' | '隐患问题'
  * @returns {{ roles: Array<{role_type:string, person_name:string}>, ignored: string[] }}
  *          roles 只保留该问题类型允许的角色；ignored 为识别到但不属于本类型的角色行
  */
-function parseResponsibleCell(text, issueType) {
-  const allowed = TYPE_ROLES[issueType] || []
+
+// 角色关键词（按长度降序，避免短词抢先匹配）
+const ROLE_KEYS = Object.keys(ROLE_ALIASES).sort((a, b) => b.length - a.length)
+const ROLE_STRICT_RE = new RegExp('(' + ROLE_KEYS.join('|') + ')\\s*[:：;；]', 'g')
+const ROLE_LOOSE_RE = new RegExp('(' + ROLE_KEYS.join('|') + ')(?:\\s*[:：;；]|\\s+)', 'g')
+
+/**
+ * 按「角色关键词 + 分隔符」边界把整格文本切成若干段（不看换行）。
+ * @param {string} text
+ * @param {boolean} loose true=允许「角色 姓名」空格分隔
+ * @returns {Array<{roleRaw:string,nameRaw:string,raw:string}>|null} 无任何角色关键词时返回 null
+ */
+function splitByRoleKeywords(text, loose = false) {
+  const src = String(text == null ? '' : text)
+  const re = loose ? ROLE_LOOSE_RE : ROLE_STRICT_RE
+  re.lastIndex = 0
+  const marks = []
+  let m
+  while ((m = re.exec(src)) !== null) {
+    marks.push({ roleRaw: m[1], keyStart: m.index, nameStart: m.index + m[0].length })
+    if (re.lastIndex === m.index) re.lastIndex++ // 防零宽死循环
+  }
+  if (!marks.length) return null
+  const segs = []
+  const head = src.slice(0, marks[0].keyStart).trim()
+  if (head) segs.push({ roleRaw: '', nameRaw: head, raw: head })
+  for (let i = 0; i < marks.length; i++) {
+    const end = i + 1 < marks.length ? marks[i + 1].keyStart : src.length
+    segs.push({
+      roleRaw: marks[i].roleRaw,
+      nameRaw: src.slice(marks[i].nameStart, end).trim(),
+      raw: src.slice(marks[i].keyStart, end).trim(),
+    })
+  }
+  return segs
+}
+
+function collectRoleItems(segs, allowed) {
   const roles = []
   const ignored = []
-  const lines = String(text == null ? '' : text)
-    .split(/[\r\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  for (const line of lines) {
-    // 用首个冒号（中/英）切分；无冒号则尝试空格切分
-    let m = line.match(/^([^:：]+)[:：]\s*(.+)$/)
-    let roleRaw, nameRaw
-    if (m) {
-      roleRaw = m[1].trim()
-      nameRaw = m[2].trim()
-    } else {
-      m = line.match(/^(\S+)\s+(.+)$/)
-      if (!m) { ignored.push(line); continue }
-      roleRaw = m[1].trim()
-      nameRaw = m[2].trim()
-    }
-    const roleType = ROLE_ALIASES[roleRaw] || ROLE_ALIASES[String(roleRaw).replace(/\s/g, '')]
-    if (!roleType) { ignored.push(line); continue }
-    // 一行可能多个姓名（顿号/逗号分隔）
-    const names = splitPersons(nameRaw).filter((n) => !isUnrecognized(n))
+  for (const it of segs) {
+    const roleType = ROLE_ALIASES[it.roleRaw] || ROLE_ALIASES[String(it.roleRaw).replace(/\s/g, '')]
+    if (!roleType) { ignored.push(it.raw); continue }
+    // 一段可能多个姓名（顿号/逗号/分号/换行分隔）
+    const names = splitPersons(it.nameRaw).filter((n) => !isUnrecognized(n))
     if (!names.length) continue
     for (const person_name of names) {
       if (!allowed.length || allowed.includes(roleType)) {
         roles.push({ role_type: roleType, person_name })
       } else {
-        ignored.push(`${roleRaw}：${person_name}`)
+        ignored.push(`${it.roleRaw}：${person_name}`)
       }
     }
   }
   return { roles, ignored }
+}
+
+function parseResponsibleCell(text, issueType) {
+  const allowed = TYPE_ROLES[issueType] || []
+  const src = String(text == null ? '' : text)
+
+  let segs = splitByRoleKeywords(src, false)
+  let out
+  if (segs) {
+    out = collectRoleItems(segs, allowed)
+  } else {
+    // 兜底：整格没有任何「角色+分隔符」，按行 + 冒号/空格切分（兼容老写法）
+    const items = src.split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean).map((line) => {
+      const m = line.match(/^([^:：]+)[:：]\s*(.+)$/) || line.match(/^(\S+)\s+(.+)$/)
+      if (!m) return { roleRaw: '', nameRaw: line, raw: line }
+      return { roleRaw: m[1].trim(), nameRaw: m[2].trim(), raw: line }
+    })
+    out = collectRoleItems(items, allowed)
+  }
+
+  // 严格模式没解析全必填角色时，用宽松模式（角色+空格）再解析一次
+  if (allowed.length) {
+    const missing = allowed.filter((r) => !out.roles.some((x) => x.role_type === r))
+    if (missing.length) {
+      const looseSegs = splitByRoleKeywords(src, true)
+      if (looseSegs) {
+        const loose = collectRoleItems(looseSegs, allowed)
+        const looseCoversAll = allowed.every((r) => loose.roles.some((x) => x.role_type === r))
+        if (looseCoversAll) {
+          // 宽松模式能完整覆盖 → 整体采用，避免严格模式把「网格长 史建立」整段当成姓名
+          out = loose
+        } else {
+          // 宽松模式也补不全 → 只补严格模式缺的角色，不动已有结果
+          const seen = new Set(out.roles.map((x) => `${x.role_type}|${x.person_name}`))
+          for (const role of missing) {
+            for (const x of loose.roles) {
+              if (x.role_type !== role) continue
+              const key = `${x.role_type}|${x.person_name}`
+              if (seen.has(key)) continue
+              seen.add(key)
+              out.roles.push(x)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 去重（同一角色同一姓名只保留一条）
+  const seenAll = new Set()
+  out.roles = out.roles.filter((x) => {
+    const key = `${x.role_type}|${x.person_name}`
+    if (seenAll.has(key)) return false
+    seenAll.add(key)
+    return true
+  })
+  return out
 }
 
 /**
