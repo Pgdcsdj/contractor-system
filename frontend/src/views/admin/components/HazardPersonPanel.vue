@@ -64,7 +64,7 @@ const selectedId = ref(null)
 const loading = ref(false)
 const searched = ref(false)
 
-const roleLabel = (r) => ({ violator: '违章人', guardian: '监护人', leader: '带班人' }[r] || r)
+const roleLabel = (r) => ({ violator: '违章人', guardian: '监护人', leader: '带班人', grid_member: '网格员', grid_leader: '网格长' }[r] || r)
 const statusLabel = (s) => ({ pending: '待绑定', confirmed: '已确认', unrecognized: '无法识别' }[s] || s)
 const statusClass = (s) => `st-${s}`
 const sourceLabel = props.sourceType === 'video' ? '视频督查' : '现场检查'

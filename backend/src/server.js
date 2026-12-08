@@ -210,6 +210,7 @@ async function autoMigrate() {
         category             VARCHAR(100) DEFAULT '',
         description          TEXT,
         hazard_level         VARCHAR(20)  DEFAULT '一般',
+        issue_type           VARCHAR(20)  DEFAULT '' COMMENT '问题类型：违章问题/隐患问题（视频督查）',
         is_reject_item       TINYINT      DEFAULT 0,
         deduct_score         VARCHAR(20)  DEFAULT '',
         rectify_measures     TEXT,
@@ -280,6 +281,10 @@ async function autoMigrate() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='问题相关人员角色明细'
     `)
 
+    // 4.4 t_hazard.issue_type（2026-12-08 视频督查问题类型：违章问题/隐患问题）
+    if (!(await ensureColumn('t_hazard', 'issue_type'))) {
+      await pool.execute("ALTER TABLE t_hazard ADD COLUMN issue_type VARCHAR(20) NOT NULL DEFAULT '' COMMENT '问题类型：违章问题/隐患问题（视频督查）' AFTER hazard_level")
+    }
     // 4.5 t_hazard.last_overdue_notify_at（Sprint 3 / 超期扫描每日幂等护栏）
     if (!(await ensureColumn('t_hazard', 'last_overdue_notify_at'))) {
       console.log('[migrate] 正在添加 last_overdue_notify_at 字段...')

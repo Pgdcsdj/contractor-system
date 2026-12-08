@@ -3,11 +3,27 @@
 
 const { pool } = require('../db/db')
 
-const ROLE_TYPES = ['violator', 'guardian', 'leader']
+const ROLE_TYPES = ['violator', 'guardian', 'leader', 'grid_member', 'grid_leader']
 const ROLE_LABELS = {
   violator: '违章人',
   guardian: '监护人',
   leader: '带班人',
+  grid_member: '网格员',
+  grid_leader: '网格长',
+}
+// 2026-12-08 问题类型：违章问题→违章人/监护人/带班人；隐患问题→网格员/网格长
+const ISSUE_TYPES = ['违章问题', '隐患问题']
+const TYPE_ROLES = {
+  违章问题: ['violator', 'guardian', 'leader'],
+  隐患问题: ['grid_member', 'grid_leader'],
+}
+// 单元格「角色：姓名」里的角色别名 → 规范 role_type
+const ROLE_ALIASES = {
+  违章人: 'violator', 违规人: 'violator', 当事人: 'violator',
+  监护人: 'guardian', 监护人员: 'guardian',
+  带班人: 'leader', 带班负责人: 'leader', 班组长: 'leader',
+  网格员: 'grid_member', 网格管理员: 'grid_member',
+  网格长: 'grid_leader',
 }
 
 const UNRECOGNIZED_TOKENS = [
@@ -272,9 +288,107 @@ async function searchCandidates(params = {}) {
   return rows
 }
 
+/**
+ * 2026-12-08 视频督查：解析「问题责任人」单元格（一格内多行「角色：姓名」）。
+ * 支持格式（每行一条）：
+ *   违章人：王洪明
+ *   监护人：王洪明
+ *   带班人：刁俊彦
+ * 分隔符兼容：中文/英文冒号、「:」「：」、中文顿号/分号/换行；也兼容「违章人 王洪明」空格分隔。
+ * @param {string} text 单元格原文
+ * @param {string} issueType '违章问题' | '隐患问题'
+ * @returns {{ roles: Array<{role_type:string, person_name:string}>, ignored: string[] }}
+ *          roles 只保留该问题类型允许的角色；ignored 为识别到但不属于本类型的角色行
+ */
+function parseResponsibleCell(text, issueType) {
+  const allowed = TYPE_ROLES[issueType] || []
+  const roles = []
+  const ignored = []
+  const lines = String(text == null ? '' : text)
+    .split(/[\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  for (const line of lines) {
+    // 用首个冒号（中/英）切分；无冒号则尝试空格切分
+    let m = line.match(/^([^:：]+)[:：]\s*(.+)$/)
+    let roleRaw, nameRaw
+    if (m) {
+      roleRaw = m[1].trim()
+      nameRaw = m[2].trim()
+    } else {
+      m = line.match(/^(\S+)\s+(.+)$/)
+      if (!m) { ignored.push(line); continue }
+      roleRaw = m[1].trim()
+      nameRaw = m[2].trim()
+    }
+    const roleType = ROLE_ALIASES[roleRaw] || ROLE_ALIASES[String(roleRaw).replace(/\s/g, '')]
+    if (!roleType) { ignored.push(line); continue }
+    // 一行可能多个姓名（顿号/逗号分隔）
+    const names = splitPersons(nameRaw).filter((n) => !isUnrecognized(n))
+    if (!names.length) continue
+    for (const person_name of names) {
+      if (!allowed.length || allowed.includes(roleType)) {
+        roles.push({ role_type: roleType, person_name })
+      } else {
+        ignored.push(`${roleRaw}：${person_name}`)
+      }
+    }
+  }
+  return { roles, ignored }
+}
+
+/**
+ * 2026-12-08 未报备判定：按「姓名 + 责任单位」匹配 t_user。
+ * t_user.unit 存三级/四级单位名；责任单位来自隐患行的 unit_name。
+ * 单位精确匹配；单位为空时只按姓名精确匹配（宽松兜底）。
+ * @param {Array<{role_type:string, person_name:string}>} persons
+ * @param {string} unitName 隐患行责任单位
+ * @returns {Promise<{unreported: Array<{role_type,person_name,unit_name}>, matchedCount:number}>}
+ */
+async function matchPersonsReported(persons, unitName) {
+  const result = { unreported: [], matchedCount: 0 }
+  const list = Array.isArray(persons) ? persons : []
+  if (!list.length) return result
+  const unit = String(unitName || '').trim()
+  // 预取全部在册人员（姓名+单位），按 name 建索引；人数级别千级，一次查询足够
+  const [users] = await pool.execute(
+    'SELECT name, unit, unit_sub FROM t_user WHERE status = 1'
+  )
+  const byName = new Map()
+  for (const u of users) {
+    const n = String(u.name || '').trim()
+    if (!n) continue
+    if (!byName.has(n)) byName.set(n, [])
+    byName.get(n).push(String(u.unit || '').trim())
+  }
+  const unitNorm = (s) => String(s || '').replace(/\s/g, '').toLowerCase()
+  const seen = new Set()
+  for (const p of list) {
+    const name = String(p.person_name || '').trim()
+    if (!name || isUnrecognized(name)) continue
+    const units = byName.get(name)
+    let matched = false
+    if (units && units.length) {
+      if (!unit) matched = true // 责任单位缺失：只按姓名判定，视为已报备
+      else matched = units.some((u) => unitNorm(u) === unitNorm(unit) || unitNorm(u) === unitNorm(unit.replace(/(三级|四级)$/, '')))
+    }
+    if (matched) result.matchedCount++
+    else {
+      const key = `${p.role_type}|${name}|${unit}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        result.unreported.push({ role_type: p.role_type, person_name: name, unit_name: unit })
+      }
+    }
+  }
+  return result
+}
+
 module.exports = {
   ROLE_TYPES,
   ROLE_LABELS,
+  ISSUE_TYPES,
+  TYPE_ROLES,
   normalizePersonCell,
   buildPersonRows,
   insertPersonRows,
@@ -285,4 +399,6 @@ module.exports = {
   queryFocusPersons,
   queryFocusDetail,
   searchCandidates,
+  parseResponsibleCell,
+  matchPersonsReported,
 }

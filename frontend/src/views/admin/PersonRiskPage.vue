@@ -15,6 +15,8 @@
           <option value="violator">违章人</option>
           <option value="guardian">监护人</option>
           <option value="leader">带班人</option>
+          <option value="grid_member">网格员</option>
+          <option value="grid_leader">网格长</option>
         </select>
         <input v-model="filters.unit_keyword" class="form-input" placeholder="单位/班组" />
         <input v-model="filters.keyword" class="form-input" placeholder="姓名" />
@@ -68,6 +70,8 @@
           <option value="violator">违章人</option>
           <option value="guardian">监护人</option>
           <option value="leader">带班人</option>
+          <option value="grid_member">网格员</option>
+          <option value="grid_leader">网格长</option>
         </select>
         <input v-model="pendingFilters.keyword" class="form-input" placeholder="姓名/隐患编号/单位" @keyup.enter="loadPending" />
         <button class="btn btn-primary" @click="loadPending">查询</button>
@@ -149,7 +153,7 @@ import {
   getPersonCandidates, confirmPersonBinding, exportFocusPersons,
 } from '@/api/hazard'
 
-const roleLabel = (r) => ({ violator: '违章人', guardian: '监护人', leader: '带班人' }[r] || r || '-')
+const roleLabel = (r) => ({ violator: '违章人', guardian: '监护人', leader: '带班人', grid_member: '网格员', grid_leader: '网格长' }[r] || r || '-')
 const fmt = (v) => (v ? new Date(v).toLocaleString('zh-CN') : '-')
 
 const filters = reactive({ role_type: '', unit_keyword: '', keyword: '', from: '', to: '' })

@@ -270,6 +270,17 @@
             </ul>
           </div>
 
+          <!-- 2026-12-08 视频督查：未报备人员醒目提示 -->
+          <div v-if="reportData.unreportedPersons && reportData.unreportedPersons.length" class="unreported-box">
+            <div class="unreported-title">⚠ 存在人员未报备（{{ reportData.unreportedPersons.length }}）</div>
+            <p class="unreported-tip">以下人员在「人员清单报送 / t_user」中查无对应（姓名+单位），请核实是否漏报备：</p>
+            <ul>
+              <li v-for="(p, i) in reportData.unreportedPersons.slice(0, 50)" :key="i">
+                {{ p.person_name }}<span v-if="p.unit_name">（{{ p.unit_name }}）</span>
+              </li>
+            </ul>
+          </div>
+
           <div v-if="reportData.warnings && reportData.warnings.length" class="warn-box">
             <div class="warn-title">警告</div>
             <ul>
@@ -742,6 +753,11 @@ async function downloadTemplate() {
 .warn-title { font-size: 12px; font-weight: 600; color: #8a6d00; margin-bottom: 4px; }
 .warn-box ul { margin: 0; padding-left: 18px; }
 .warn-box li { font-size: 12px; line-height: 1.8; color: #6b5500; }
+.unreported-box { margin-top: 12px; background: #fdecea; border: 1px solid #f5c6cb; border-radius: 8px; padding: 10px 12px; text-align: left; }
+.unreported-title { font-size: 13px; font-weight: 700; color: #a3302a; margin-bottom: 4px; }
+.unreported-tip { font-size: 12px; color: #8a322c; margin: 2px 0 6px; }
+.unreported-box ul { margin: 0; padding-left: 18px; max-height: 180px; overflow: auto; }
+.unreported-box li { font-size: 12px; line-height: 1.8; color: #a3302a; }
 
 /* 报告 */
 .report { text-align: center; padding: 18px 8px; }
