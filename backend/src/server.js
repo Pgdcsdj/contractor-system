@@ -1071,12 +1071,21 @@ async function autoMigrate() {
         uploader_phone  VARCHAR(30)  NOT NULL DEFAULT '' COMMENT '录入人电话（公开端留痕）',
         source          VARCHAR(16)  NOT NULL DEFAULT 'form' COMMENT 'form/import/online',
         status          VARCHAR(16)  NOT NULL DEFAULT 'submitted',
+        is_late         TINYINT      NOT NULL DEFAULT 0 COMMENT '是否补录（提交时点已过本期截止）',
         submitted_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        late_at         DATETIME     DEFAULT NULL COMMENT '补录提交时间（仅 is_late=1 时有值）',
         updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY uk_period_unit (period_id, unit_id),
         KEY idx_period (period_id), KEY idx_unit (unit_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='承包商安全活动上报表单记录'
     `)
+    // 补录标记字段（2026-12-08）：已存在的表补列，判定口径=提交时点晚于 due_at
+    if (!(await ensureColumn('t_activity_record', 'is_late'))) {
+      await pool.execute("ALTER TABLE t_activity_record ADD COLUMN is_late TINYINT NOT NULL DEFAULT 0 COMMENT '是否补录（提交时点已过本期截止）' AFTER status")
+    }
+    if (!(await ensureColumn('t_activity_record', 'late_at'))) {
+      await pool.execute("ALTER TABLE t_activity_record ADD COLUMN late_at DATETIME DEFAULT NULL COMMENT '补录提交时间（仅 is_late=1 时有值）' AFTER submitted_at")
+    }
     await ensureTable(`
       CREATE TABLE IF NOT EXISTS t_activity_row (
         id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

@@ -182,6 +182,14 @@ async function upsertRecord(p, unit, uploader_name, uploader_phone, form, source
   const [[old]] = await pool.query(
     'SELECT * FROM t_activity_record WHERE period_id = ? AND unit_id = ?', [p.id, unit.id]
   )
+  // 2026-12-08 补录判定：提交时点晚于本期 due_at → is_late=1。
+  // 日期判断一律交给 SQL（NOW()），避免 JS 时区/DATE 红线。
+  // 只在内容提交（preserve=false）时判定；附件上传的 preserve 路径不动补录标记。
+  let isLate = 0
+  if (!preserve && p.due_at) {
+    const [[d]] = await pool.query('SELECT NOW() > ? AS late', [p.due_at])
+    isLate = d && d.late ? 1 : 0
+  }
   if (old) {
     if (preserve) {
       await pool.execute(
@@ -192,19 +200,20 @@ async function upsertRecord(p, unit, uploader_name, uploader_phone, form, source
     } else {
       await pool.execute(
         `UPDATE t_activity_record SET unit_name=?, grid_l2=?, grid_level=?, form_json=?,
-          uploader_name=?, uploader_phone=?, source=?, submitted_at=NOW() WHERE id=?`,
+          uploader_name=?, uploader_phone=?, source=?, submitted_at=NOW(),
+          is_late=?, late_at=IF(?, NOW(), NULL) WHERE id=?`,
         [unit.unit_name, unit.grid_l2 || '', unit.grid_level || '', JSON.stringify(form || {}),
-         uploader_name, uploader_phone, source, old.id]
+         uploader_name, uploader_phone, source, isLate, isLate, old.id]
       )
     }
     return old.id
   }
   const [r] = await pool.execute(
     `INSERT INTO t_activity_record
-      (period_id, unit_id, unit_name, grid_l2, grid_level, form_json, uploader_name, uploader_phone, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (period_id, unit_id, unit_name, grid_l2, grid_level, form_json, uploader_name, uploader_phone, source, is_late, late_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(?, NOW(), NULL))`,
     [p.id, unit.id, unit.unit_name, unit.grid_l2 || '', unit.grid_level || '',
-     JSON.stringify(form || {}), uploader_name, uploader_phone, source]
+     JSON.stringify(form || {}), uploader_name, uploader_phone, source, isLate, isLate]
   )
   return r.insertId
 }

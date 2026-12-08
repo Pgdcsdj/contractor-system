@@ -96,9 +96,9 @@ async function expectedUnits(period) {
 async function periodStats(period) {
   const units = await expectedUnits(period)
   const [records] = await pool.query(
-    `SELECT r.id, r.unit_id, COALESCE(u.unit_name, r.unit_name) AS unit_name,
+    `    SELECT r.id, r.unit_id, COALESCE(u.unit_name, r.unit_name) AS unit_name,
             r.uploader_name, r.uploader_phone, r.source,
-            r.submitted_at, r.updated_at,
+            r.submitted_at, r.updated_at, r.is_late, r.late_at,
             (SELECT COUNT(*) FROM t_activity_row w WHERE w.record_id = r.id) AS row_count,
             (SELECT COUNT(*) FROM t_activity_file f WHERE f.record_id = r.id) AS file_count
      FROM t_activity_record r

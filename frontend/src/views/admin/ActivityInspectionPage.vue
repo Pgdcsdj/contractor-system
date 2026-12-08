@@ -170,7 +170,12 @@
             <span><strong>{{ u.unit_name }}</strong> <em>{{ u.grid_l2 }} {{ u.grid_level }}</em></span>
             <span>{{ u.record?.uploader_name }} · {{ u.record?.uploader_phone }}</span>
             <span>{{ u.row_count || 0 }} 行 / {{ u.file_count || 0 }} 附件</span>
-            <span>{{ u.record?.submitted_at ? fmtDT(u.record.submitted_at) : '' }}</span>
+            <span>
+              <span v-if="u.record?.is_late" class="badge b-late" title="超过截止时间后补报">补录</span>
+              {{ u.record?.is_late
+                ? (u.record.late_at ? fmtDT(u.record.late_at) : '')
+                : (u.record?.submitted_at ? fmtDT(u.record.submitted_at) : '') }}
+            </span>
           </div>
           <div v-if="!detail.stats?.reported?.length" class="empty-cell">暂无单位上报</div>
         </div>
@@ -389,6 +394,7 @@ onMounted(async () => { await loadPeriods(); await loadReminders() })
 .b-open { background: var(--c-success-bg, #e8f7f1); color: var(--c-success, #1d9e75); }
 .b-closed { background: var(--c-surface-2, #f0f1f3); color: var(--c-text-3); }
 .b-due { background: var(--c-warning-bg, #fff1d6); color: var(--c-warning, #ba7517); }
+.b-late { background: var(--c-danger-bg, #fdecea); color: var(--c-danger, #e24b4a); }
 .spinner { width: 22px; height: 22px; border: 2px solid var(--c-border, #E6EAF0); border-top-color: var(--c-primary, #1D6FB8); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
