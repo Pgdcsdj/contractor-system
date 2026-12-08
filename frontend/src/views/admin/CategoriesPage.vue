@@ -3,7 +3,7 @@
     <div class="card">
       <div class="header">
         <h2>题库分类管理</h2>
-        <button class="btn btn-primary" @click="showAdd = true">+ 新增分类</button>
+        <button class="btn btn-primary" @click="openAdd">+ 新增分类</button>
       </div>
 
       <table class="data-table">
@@ -68,6 +68,15 @@ async function fetchList() {
     list.value = res.data?.data || []
   } catch { list.value = [] }
   loading.value = false
+}
+
+// 2026-12-08 修复：原按钮写 @click="showAdd = true"，但脚本里没有 showAdd（弹窗由 showForm 控制），
+// 点击后静默无效 → 无法新增分类。这里补 openAdd 并重置表单，避免「编辑后点新增」误改成更新。
+function openAdd() {
+  editingId.value = null
+  formName.value = ''
+  formSort.value = 99
+  showForm.value = true
 }
 
 function editItem(c) {
