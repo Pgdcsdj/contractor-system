@@ -110,7 +110,7 @@
               :key="oi"
               :class="['review-option', optionClass(item, oi)]"
             >
-              <span class="opt-label">{{ String.fromCharCode(65 + oi) }}</span>
+              <span class="opt-label">{{ letterOf(oi) }}</span>
               <span class="opt-text">{{ opt }}</span>
               <span v-if="isUserAnswer(item, oi)" class="opt-tag user-tag">我的答案</span>
               <span v-if="isCorrectAnswer(item, oi)" class="opt-tag correct-tag">正确答案</span>
@@ -168,6 +168,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MODE_LABELS, QUIZ_MODES, isRevealing } from '@/utils/quizModes'
+import { splitAnswerTokens, letterOf } from '@/utils/answerJudge'
 import { useQuizStore } from '@/stores/quiz'
 import { clearProgress, clearServerProgress } from '@/utils/progressStorage'
 
@@ -283,34 +284,25 @@ function hasOptions(type) {
   return ['single','choice','multiple','multi'].includes(type)
 }
 
-// 将选项键/答案归一为字母（A-Z）；无法归一则保留原大写串（如 '正确'/'错误'）。
-// 注意：后端下发的 options 是「以字母为键的对象」{A,B,C,D}，v-for 的 oi 即字母键，
-// 因此必须把正确答案/用户答案也归一成字母再与 oi 比较（原逻辑把字母转成数字索引再比对，永远不等）。
-function normLetter(v) {
-  if (v == null) return null
-  const s = String(v).trim()
-  if (/^[A-Za-z]$/.test(s)) return s.toUpperCase()                                  // 单字母 A/B/C
-  if (/^\d+$/.test(s)) return String.fromCharCode(65 + parseInt(s, 10))            // 数字索引 0/1/2
-  return s.toUpperCase()                                                            // 其它文本（判断题 正确/错误）
+// 选项字母 / 答案归一：统一复用 utils/answerJudge（与后端判分同源）。
+// 2026-12-08.10 修复两处：
+//   ① 选项字母原写作 String.fromCharCode(65 + oi)，而 options 是「以字母为键的对象」{A,B,C,D}，
+//      v-for 的 oi 已经是字母 'A' → 65 + 'A' = '65A' → fromCharCode(NaN) → 字母渲染成方框。
+//   ② 多选正确答案库里是连写串（"ABCD"/"CD"），用户答案是逗号串（"A,D"/"C,B,A,D"），
+//      旧逻辑只认数组/含逗号串/单值，导致多选题既不显示「我的答案」也不显示「正确答案」。
+function answerLetters(v) {
+  // splitAnswerTokens：兼容 "AB" / "A,B" / "A，B" / "A、B" / ['A','C'] / 数字下标
+  return splitAnswerTokens(v).map(letterOf)
 }
 
 // 判断某个选项（oi：对象键为字母 / 数组下标为数字）是否是用户的答案
 function isUserAnswer(item, oi) {
-  const ua = item.userAnswer
-  const oiL = normLetter(oi)
-  if (Array.isArray(ua)) return ua.map(normLetter).includes(oiL)
-  return normLetter(ua) === oiL
+  return answerLetters(item.userAnswer).includes(letterOf(oi))
 }
 
-// 判断某个选项是否是正确答案（支持单字母 / 数字索引 / 字母数组 / 逗号串）
+// 判断某个选项是否是正确答案
 function isCorrectAnswer(item, oi) {
-  const ca = item.correctAnswer
-  const oiL = normLetter(oi)
-  if (Array.isArray(ca)) return ca.map(normLetter).includes(oiL)
-  if (typeof ca === 'string' && ca.includes(',')) {
-    return ca.split(',').map(normLetter).includes(oiL)
-  }
-  return normLetter(ca) === oiL
+  return answerLetters(item.correctAnswer).includes(letterOf(oi))
 }
 
 // 选项样式
