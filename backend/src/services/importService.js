@@ -1329,7 +1329,7 @@ async function commitImport(buffer, admin, filename = '', opts = {}) {
          plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
          reported_by, reported_by_name, report_time, photo_url, rectify_status, closed_at,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, NULL)`
 
     for (const r of validRowObjs) {
       const rec = r.data
