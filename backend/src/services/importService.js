@@ -30,7 +30,7 @@ const { uploadAndBind } = require('./hazardPhotoImport')
 const { loadBasisLibrary, matchStandardBasis } = require('./standardBasisService')
 const { lookupAlias } = require('./unitAlias')
 const { INTERNAL_ORG_NAMES } = require('../constants/internalUnits')
-const { buildPersonRows, insertPersonRows, parseResponsibleCell, matchPersonsReported, ROLE_LABELS, ROLE_TYPES, ISSUE_TYPES } = require('./hazardPersonService')
+const { buildPersonRows, insertPersonRows, parseResponsibleCell, matchPersonsReported, ROLE_LABELS, ROLE_TYPES, ISSUE_TYPES, TYPE_ROLES } = require('./hazardPersonService')
 
 // ─── 规范字段 → 列名别名（命中优先级：越靠前越优先；buildMapping 中长别名优先）──
 const IMPORT_FIELDS = [
@@ -666,38 +666,60 @@ async function cleanRow(row, mapping, ctx) {
   const isVideoImport = ctx.importType === 'video_supervision'
 
   // 2026-12-08 视频督查：问题类型（违章问题/隐患问题）+ 问题责任人单元格（一格内多行「角色：姓名」）
+  // 2026-12-09 普通导入同样支持：填了就入库（问题类型 + 人员角色），不填不强制、不阻断。
   // 兼容旧三列：没有「问题责任人」列时回退读违章人/监护人/带班人三列。
   let issueType = ''
   let personRoles = []
+  const ignoredRoles = []
+
+  // ① 先解析人员（先按「允许全部角色」解析，问题类型确定后再按类型过滤）
+  if (rawResponsibleCell) {
+    const parsed = parseResponsibleCell(rawResponsibleCell, '')
+    personRoles = parsed.roles
+    ignoredRoles.push(...parsed.ignored)
+  } else {
+    // 兼容旧三列：违章问题的三类人员
+    if (rawViolator) personRoles.push({ role_type: 'violator', person_name: rawViolator })
+    if (rawGuardian) personRoles.push({ role_type: 'guardian', person_name: rawGuardian })
+    if (rawLeader) personRoles.push({ role_type: 'leader', person_name: rawLeader })
+  }
+
+  // ② 问题类型：单元格值优先
+  const typeHit = ISSUE_TYPES.find((t) => rawIssueType && rawIssueType.replace(/\s/g, '').includes(t))
+  issueType = typeHit || ''
+  if (!issueType && rawIssueType) {
+    errors.push(`问题类型「${rawIssueType}」无效，只能填「违章问题」或「隐患问题」`)
+  }
+  // ③ 未填问题类型时按已解析出的角色推断（有网格角色→隐患问题，有违章角色→违章问题）
+  if (!issueType && personRoles.length) {
+    const hasGrid = personRoles.some((r) => r.role_type === 'grid_member' || r.role_type === 'grid_leader')
+    const hasViol = personRoles.some((r) => ['violator', 'guardian', 'leader'].includes(r.role_type))
+    if (hasGrid) issueType = '隐患问题'
+    else if (hasViol) issueType = '违章问题'
+    if (issueType) warnings.push(`问题类型未填，已按责任人角色推断为「${issueType}」`)
+  }
+  // 视频督查仍未定类型：兜底按 sheet 名（老表无人员列时用）
+  if (!issueType && isVideoImport) {
+    issueType = /隐患/.test(sheetName || '') ? '隐患问题' : '违章问题'
+    warnings.push(`问题类型未填，已按表名推断为「${issueType}」`)
+  }
+
+  // ④ 按问题类型过滤角色（不属于本类型的角色忽略并告警）
+  if (issueType) {
+    const allowed = TYPE_ROLES[issueType] || []
+    const kept = []
+    for (const r of personRoles) {
+      if (!allowed.length || allowed.includes(r.role_type)) kept.push(r)
+      else ignoredRoles.push(`${ROLE_LABELS[r.role_type] || r.role_type}：${r.person_name}`)
+    }
+    personRoles = kept
+  }
+  if (ignoredRoles.length) {
+    warnings.push(`「问题责任人」有 ${ignoredRoles.length} 项角色与问题类型不符已忽略：${ignoredRoles.slice(0, 3).join('；')}`)
+  }
+
+  // ⑤ 必填校验：仅视频督查强制（违章三类 / 隐患两网格）；普通导入「有则入库、缺则不阻断」
   if (isVideoImport) {
-    // 问题类型：单元格值或 sheet 名兜底
-    const typeHit = ISSUE_TYPES.find((t) => rawIssueType && rawIssueType.replace(/\s/g, '').includes(t))
-    issueType = typeHit || ''
-    if (!issueType && rawIssueType) {
-      errors.push(`问题类型「${rawIssueType}」无效，只能填「违章问题」或「隐患问题」`)
-    }
-    if (!issueType) {
-      // 未填问题时，按责任人单元格里出现的角色推断（兼容老表），再兜底按 sheet 名
-      const probe = parseResponsibleCell(rawResponsibleCell, '')
-      const inferred = probe.roles.some((r) => r.role_type === 'grid_member' || r.role_type === 'grid_leader')
-        ? '隐患问题'
-        : (probe.roles.length ? '违章问题' : (/隐患/.test(sheetName || '') ? '隐患问题' : '违章问题'))
-      issueType = inferred
-      warnings.push(`问题类型未填，已按责任人角色/表名推断为「${issueType}」`)
-    }
-    if (rawResponsibleCell) {
-      const parsed = parseResponsibleCell(rawResponsibleCell, issueType)
-      personRoles = parsed.roles
-      if (parsed.ignored.length) {
-        warnings.push(`「问题责任人」有 ${parsed.ignored.length} 行角色与问题类型不符已忽略：${parsed.ignored.slice(0, 3).join('；')}`)
-      }
-    } else {
-      // 兼容旧三列：违章问题的三类人员
-      if (rawViolator) personRoles.push({ role_type: 'violator', person_name: rawViolator })
-      if (rawGuardian) personRoles.push({ role_type: 'guardian', person_name: rawGuardian })
-      if (rawLeader) personRoles.push({ role_type: 'leader', person_name: rawLeader })
-    }
-    // 按问题类型硬校验必填角色（违章三类 / 隐患两网格）
     const requiredRoles = issueType === '隐患问题'
       ? [{ key: 'grid_member', label: '网格员' }, { key: 'grid_leader', label: '网格长' }]
       : [{ key: 'violator', label: '违章人' }, { key: 'guardian', label: '监护人' }, { key: 'leader', label: '带班人' }]
@@ -705,6 +727,8 @@ async function cleanRow(row, mapping, ctx) {
     for (const req of requiredRoles) {
       if (!gotRoles.has(req.key)) errors.push(`视频督查${issueType}必须录入${req.label}`)
     }
+  } else if (issueType && !personRoles.length) {
+    warnings.push(`已填问题类型「${issueType}」但未录入任何责任人（${issueType === '隐患问题' ? '网格员/网格长' : '违章人/监护人/带班人'}），可后续在隐患详情补录`)
   }
 
   // 责任单位：列值为空时，尝试从责任人单元格切出「单位前缀」
@@ -922,25 +946,18 @@ async function cleanRow(row, mapping, ctx) {
   rec.contractor_unit_id = contractor_unit_id
 
   // 问题来源 + 人员角色明细（导入人员一律 pending，安全员确认绑定后才纳入统计）
+  // 2026-12-09：普通导入与视频督查统一走 parseResponsibleCell 解析出的角色（问题类型同样入库）
   rec.source_type = isVideoImport ? 'video' : 'site'
-  rec.issue_type = isVideoImport ? issueType : ''
-  if (isVideoImport) {
-    // 视频督查：用「问题责任人」单元格解析出的角色（姓名+单位未报备判定在 parseWorkbook 汇总）
-    rec.persons = personRoles.map((r) => ({
-      role_type: r.role_type,
-      person_name: r.person_name,
-      confirm_status: 'pending',
-      remark: '',
-      source_type: rec.source_type,
-    }))
-    rec._unreportedNames = personRoles.map((r) => r.person_name)
-  } else {
-    rec.persons = buildPersonRows({
-      violator_name: rawViolator,
-      guardian_name: rawGuardian,
-      leader_name: rawLeader,
-    }, rec.source_type)
-  }
+  rec.issue_type = issueType || ''
+  rec.persons = personRoles.map((r) => ({
+    role_type: r.role_type,
+    person_name: r.person_name,
+    confirm_status: 'pending',
+    remark: '',
+    source_type: rec.source_type,
+  }))
+  // 待做「姓名+单位」未报备判定的姓名（parseWorkbook 末尾统一异步匹配，两种导入都做）
+  rec._unreportedNames = personRoles.map((r) => r.person_name)
 
   return { rec, errors, warnings, unitMismatch, dictMismatches }
 }
@@ -1199,9 +1216,10 @@ async function parseWorkbook(buffer, originalname = '', opts = {}) {
     }
   }
 
-  // 2026-12-08 未报备人员汇总：只对视频督查、按「姓名+责任单位」匹配 t_user。
+  // 2026-12-08 未报备人员汇总：按「姓名+责任单位」匹配 t_user。
+  // 2026-12-09 起普通导入也做（只要行内解析出了责任人），仅提示不阻断。
   let unreportedPersons = []
-  if (importType === 'video_supervision') {
+  {
     try {
       // 逐行匹配（保证单位口径正确）：同一姓名在不同责任单位分别判定
       const seen = new Set()
@@ -1513,8 +1531,8 @@ async function generateTemplate(options = null) {
     ['业务归口 / 业务部门负责人', '选填', '按系统字典智能匹配，未命中保留原值。'],
     ['整改进度 / 初始状态', '选填', '填写「已整改/已闭环」的行视为历史闭环，导入时自动跳过。'],
     ['标准依据', '选填', '留空则按「隐患排查项目」自动匹配依据库。'],
-    ['问题类型', '视频督查必填', '从下拉选择「违章问题」或「隐患问题」。违章问题对应：违章人/监护人/带班人；隐患问题对应：网格员/网格长。'],
-    ['问题责任人', '视频督查必填', '一格内多行填写，每行「角色：姓名」。违章问题示例：违章人：王洪明（换行）监护人：王洪明（换行）带班人：刁俊彦；隐患问题示例：网格员：**（换行）网格长：**（** 需替换为真实姓名）。系统按角色分别入库，并核对「姓名+责任单位」是否已在人员清单报送；未报备的会在导入结果中汇总提示。'],
+    ['问题类型', '视频督查必填 / 普通导入选填', '从下拉选择「违章问题」或「隐患问题」。违章问题对应：违章人/监护人/带班人；隐患问题对应：网格员/网格长。普通导入（现场检查台账）填了同样会入库；留空则按「问题责任人」里出现的角色自动推断，两种都没有就留空。'],
+    ['问题责任人', '视频督查必填 / 普通导入选填', '一格内多行填写，每行「角色：姓名」。违章问题示例：违章人：王洪明（换行）监护人：王洪明（换行）带班人：刁俊彦；隐患问题示例：网格员：**（换行）网格长：**（** 需替换为真实姓名）。也支持分号分隔、多条挤在同一行。系统按角色分别入库，并核对「姓名+责任单位」是否已在人员清单报送；未报备的会在导入结果中汇总提示（不阻断导入）。普通导入缺人员不报错，可后续在隐患详情补录。'],
     ['（旧三列）违章人姓名/监护人姓名/带班人姓名', '已取消', '新版模板不再有这三列，人员统一写进「问题责任人」。历史旧表仍可导入：没有「问题责任人」列时，系统会自动回退读取这三列。'],
     ['', '', ''],
     ['重要', '', '表内下拉选项来自系统设置；若下拉为空或需更新，请到对应设置页维护后，重新下载本模板。'],
