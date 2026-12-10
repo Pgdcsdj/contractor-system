@@ -39,6 +39,16 @@ vi.mock('@/stores/quiz', () => {
   h.store = store
   return { useQuizStore: () => store }
 })
+// 源码 onMounted 会读取/恢复断点进度；不 mock 时真实的 fetchServerProgress
+// 会发起网络请求并干扰题目加载流程，导致 currentQuestion 为空、isMultiple=false。
+vi.mock('@/utils/progressStorage', () => ({
+  loadProgress: () => null,
+  saveProgress: () => {},
+  clearProgress: () => {},
+  fetchServerProgress: async () => null,
+  saveServerProgress: async () => {},
+  clearServerProgress: async () => {},
+}))
 
 import QuizPage from '@/views/QuizPage.vue'
 

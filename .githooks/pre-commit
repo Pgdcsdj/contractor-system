@@ -1,0 +1,17 @@
+#!/bin/sh
+# 提交前门禁：跑稳定离线层，任一失败即拒绝提交。
+# 启用方式（一次性）：
+#   cd <仓库根目录>
+#   git config core.hooksPath .githooks
+# 关闭方式：git config --unset core.hooksPath
+# 注意：本钩子只跑 npm test（约 10 秒），不连 DB、不发外部请求。
+
+echo "[pre-commit] 运行单元门禁 npm test ..."
+npm test
+STATUS=$?
+if [ "$STATUS" -ne 0 ]; then
+  echo "[pre-commit] 门禁失败（exit=$STATUS），提交已拒绝。" >&2
+  exit "$STATUS"
+fi
+echo "[pre-commit] 门禁通过，继续提交。"
+exit 0

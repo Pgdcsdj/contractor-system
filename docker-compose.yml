@@ -1,0 +1,40 @@
+# 通南巴承包商系统 · 后端服务编排声明
+#
+# ⚠️ 重要说明（务必先读）：
+#   1. 本文件是「生产当前运行方式」的等价声明，供新环境重建参考。
+#      生产实际用 `docker run` 手工启动，并未通过 compose 管理（见 DEPLOYMENT.md 第三章）；
+#      直接在本目录 `docker compose up` 前，请先确认 3000 端口未被现有容器占用。
+#   2. 使用 network_mode: host 是为了让后端访问宿主机原生的 MySQL（127.0.0.1:3306）
+#      和其他本机服务；因此不要再写 ports 映射。
+#   3. MySQL 为宿主机原生安装，不在本编排内；Nginx 亦在宿主机，由系统托管。
+#   4. .env.example 仅模板；真实 /root/.env 必须在宿主机就位，本编排以 bind-mount 注入。
+#   5. 两个 bind-mount 缺一不可：
+#        /root/.env            -> /app/.env          配置
+#        /root/frontend/dist   -> /app/frontend/dist 前端静态（后端 express 静态回退用）
+#      FRONTEND_DIST 必须显式指向 /app/frontend/dist，否则日志会刷
+#      /frontend/dist/index.html ENOENT（P0-3 历史故障）。
+
+services:
+  tnb-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: tnb-backend:local
+    container_name: tnb-backend
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      TZ: Asia/Shanghai
+      FRONTEND_DIST: /app/frontend/dist
+    volumes:
+      - /root/.env:/app/.env:ro
+      - /root/frontend/dist:/app/frontend/dist
+    # 健康检查依赖 curl，镜像内默认不带；改为 Node 内置 http 探测
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

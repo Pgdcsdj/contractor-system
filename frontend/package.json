@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/verify-src.cjs && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "_test_note": "test:unit=CI门禁(全部8个前端测试文件,漂移已修复并回并); test=兼容旧习惯等同test:unit",
+    "test": "npm run test:unit",
+    "test:unit": "vitest run --minWorkers=1 --maxWorkers=1",
+    "test:all": "vitest run"
   },
   "dependencies": {
     "axios": "^1.15.2",

@@ -6,7 +6,12 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "db:init": "node scripts/db-init.js"
+    "db:init": "node scripts/db-init.js",
+    "_test_note": "test:unit=纯离线CI门禁; test:integration=需真实MySQL; test=兼容旧习惯等同test:unit; test:all=全部",
+    "test": "npm run test:unit",
+    "test:unit": "node --test test/aiQuestion.callAIVision.test.js test/qa.qualityService.test.js tests/qa.imageQuestion.test.js src/services/__tests__/memosBridge.test.js src/services/__tests__/xlsxImageExtractor.test.js",
+    "test:integration": "node --test test/hazard_person.test.js test/p0_unit_name_sync.test.js",
+    "test:all": "node --test test/*.test.js tests/*.test.js src/services/__tests__/*.test.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.17",

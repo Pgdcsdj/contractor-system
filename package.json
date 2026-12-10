@@ -1,0 +1,12 @@
+{
+  "name": "tnb-contractor-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "通南巴承包商系统 - 统一测试入口（详见 docs/TESTING.md）",
+  "scripts": {
+    "test": "npm --prefix backend run test:unit && npm --prefix frontend run test:unit",
+    "test:unit": "npm test",
+    "test:integration": "npm --prefix backend run test:integration",
+    "test:all": "npm test && npm run test:integration"
+  }
+}

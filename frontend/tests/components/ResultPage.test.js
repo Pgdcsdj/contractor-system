@@ -17,6 +17,15 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { trainingId: '5' }, query: {} }),
   useRouter: () => ({ push, replace }),
 }))
+// 源码 setup 调用 useQuizStore()，且 retakeQuiz 会清进度；均需 mock，
+// 否则 pinia 报 "no active Pinia"、清进度触发真实 localStorage/网络。
+vi.mock('@/stores/quiz', () => ({
+  useQuizStore: () => ({ lastWrongResult: null }),
+}))
+vi.mock('@/utils/progressStorage', () => ({
+  clearProgress: vi.fn(),
+  clearServerProgress: vi.fn().mockResolvedValue(undefined),
+}))
 
 import ResultPage from '@/views/ResultPage.vue'
 
@@ -47,7 +56,8 @@ it('retakeQuiz 跳转带 ?mode=<resultMode>', async () => {
   await flushPromises()
   await nextTick()
   wrapper.vm.retakeQuiz()
-  expect(push).toHaveBeenCalledWith('/quiz/5?mode=practice')
+  // 源码实际跳转会带 &restart=1 强制从头作答
+  expect(push).toHaveBeenCalledWith('/quiz/5?mode=practice&restart=1')
   wrapper.unmount()
 })
 

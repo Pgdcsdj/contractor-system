@@ -1,0 +1,39 @@
+name: 单元测试门禁
+
+# 轻量 CI：仅在 push / PR 到 main、feat/** 时跑稳定离线层（npm test）。
+# 目的：拦截导入列错位、答案标记等回归类缺陷；不连数据库、不发外部请求。
+# 需 DB 的集成测试与已漂移的测试不在门禁内，见 docs/TESTING.md。
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main, 'feat/**']
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 Node（后端 20 / 前端构建 22，门禁用 22 兼容两者）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: 后端依赖
+        run: npm --prefix backend ci --no-audit --no-fund
+
+      - name: 前端依赖
+        run: npm --prefix frontend ci --no-audit --no-fund
+
+      - name: 运行稳定离线层（后端 node:test + 前端 vitest）
+        run: npm test
+
+      - name: 失败提示
+        if: failure()
+        run: echo "::error::单元门禁未通过，请修复后重跑 npm test；分层说明见 docs/TESTING.md"

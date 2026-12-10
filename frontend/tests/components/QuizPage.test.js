@@ -56,17 +56,21 @@ it('运行模式来自 route.query.mode，不被素材默认 mode 覆盖', async
   await nextTick()
   // 关键：mode 应为 query 的 'study'，而非素材返回的 'exam'
   expect(wrapper.vm.mode).toBe('study')
-  expect(wrapper.vm.trainingId).toBe(123)
-  expect(fetchQuizMock).toHaveBeenCalledWith(123, 'study')
+  // 源码 trainingId 取 route.params.id，是数字字符串
+  expect(wrapper.vm.trainingId).toBe('123')
+  // 源码 fetchQuiz(trainingId, effectiveMode, extra)，extra 默认为 {}
+  expect(fetchQuizMock).toHaveBeenCalledWith('123', 'study', {})
   wrapper.unmount()
 })
 
-it('query.mode 缺失时回退 exam', async () => {
+it('query.mode 缺失时交由素材默认模式解析', async () => {
   seedRoute(9, undefined)
   const wrapper = mount(QuizPage)
   await flushPromises()
   await nextTick()
+  // 源码：无显式 ?mode 时 fetchQuiz 第二参为 undefined，由后端按 material.mode 解析，
+  // 素材返回 exam，故最终 mode 为 exam（不是测试写死传入 exam）
   expect(wrapper.vm.mode).toBe('exam')
-  expect(fetchQuizMock).toHaveBeenCalledWith(9, 'exam')
+  expect(fetchQuizMock).toHaveBeenCalledWith('9', undefined, {})
   wrapper.unmount()
 })
