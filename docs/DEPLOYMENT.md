@@ -193,5 +193,5 @@ bash /root/dbbackup/restore_drill.sh /path/to/tnb_xxx.sql.gz  # 指定批次
 
 - 单机单容器无冗余、内存空闲偏紧：是否扩容或加节点。
 - COS 附件实体是否纳入离线备份（当前只备清单）。
-- `t_record` 单表约 25 MB 的归档/分区策略。
+- `t_record` 单表约 25 MB 的归档/分区策略：已出策略文档 `docs/ARCHIVAL.md`，当前未达阈值、不执行归档。
 - 类比排查 `rowTotal` 口径、培训档案 17 场历史回填。
