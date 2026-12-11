@@ -48,6 +48,7 @@ root/
 | `docs/DEPLOYMENT.md` | **部署与运维手册**：环境准备、前端构建、后端镜像重建、版本守卫、备份与恢复、定时任务、常见故障处置、回滚 |
 | `docs/TESTING.md` | 测试分层与 CI：统一 `npm test` 门禁、集成层隔离、漂移用例修复记录 |
 | `docs/MONITORING.md` | 基础监控告警：磁盘/内存/容器/5xx/备份的阈值、状态机、cron、演练记录 |
+| `docs/REFACTOR_P2.md` | P2-1 大文件拆分说明：server.js / hazardLoop.js 瘦身、依赖注入、等价验证与回滚点 |
 | `docs/system_design.md` | 隐患导入字段匹配与管理员编辑的增量设计 |
 | `docs/system_design_video_import_media.md` | 视频督查导入与多媒体的设计说明 |
 | `.env.example` | 需要配置哪些环境变量（复制为 `.env` 后填真实值，**切勿提交 `.env`**） |
