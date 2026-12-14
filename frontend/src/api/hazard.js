@@ -25,11 +25,12 @@ export function getHazardsUnitNames(params = {}) {
   return request.get('/api/hazards/unit-names', { params })
 }
 
-/** 上传单张隐患照片，返回 { url, key, photoId } */
-export function uploadHazardPhoto(file, photoType = 'report') {
+/** 上传单张隐患照片，返回 { url, key, photoId }；传 hazardId 时即时写入 t_hazard_photo */
+export function uploadHazardPhoto(file, photoType = 'report', hazardId = null) {
   const form = new FormData()
   form.append('file', file)
   form.append('photo_type', photoType)
+  if (hazardId) form.append('hazard_id', hazardId)
   return request.post('/api/hazard/photo/upload', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
@@ -87,6 +88,11 @@ export function getHazardDetail(id) {
 /** 获取某隐患的全部照片（调用方按 photo_type 拆分为上报/整改两组） */
 export function getHazardPhotos(hazardId) {
   return request.get(`/api/hazard/photo/${hazardId}`)
+}
+
+/** 删除单张隐患照片（纠正误传；安全员仅可删本人录入隐患的照片） */
+export function deleteHazardPhoto(photoId) {
+  return request.delete(`/api/hazard/photo/${photoId}`)
 }
 
 /** 更新隐患基础信息（仅基础字段，状态流转由 assign/rectify/verify 接口负责） */

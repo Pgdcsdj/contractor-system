@@ -52,8 +52,8 @@
               <td class="mono" style="font-size:12px">{{ fmtDate(h.created_at) }}</td>
               <td>
                 <button class="action-link" @click="openDetail(h)">查看</button>
-                <button class="action-link primary" @click="openRectify(h)" :disabled="h.status === 'closed'">
-                  {{ h.status === 'closed' ? '已闭环' : '录入整改资料' }}
+                <button class="action-link primary" @click="openRectify(h)">
+                  {{ h.status === 'closed' ? '修改整改资料' : '录入整改资料' }}
                 </button>
               </td>
             </tr>
@@ -71,22 +71,20 @@
     <!-- 整改弹窗 -->
     <div v-if="showRectifyModal" class="modal-overlay" @click.self="showRectifyModal = false">
       <div class="modal">
-        <h3>录入整改资料</h3>
+        <h3>{{ currentHazard?.status === 'closed' ? '修改整改资料' : '录入整改资料' }}</h3>
         <p class="modal-hint">隐患编号：{{ currentHazard?.hazard_code || '-' }}</p>
         <div class="form-group">
           <label>整改情况 <span class="req">*</span></label>
           <textarea v-model="rectifyForm.rectify_description" class="form-input" rows="4" placeholder="填写整改情况、完成情况等"></textarea>
         </div>
         <div class="form-group">
-          <label>整改后照片 <span class="req">*</span>（至少 1 张）</label>
+          <label>整改后照片 <span class="req">*</span>（至少 1 张，传错可删除重传）</label>
           <div class="photo-upload-area">
-            <div class="photo-list" v-if="rectifyPhotos.length > 0">
-              <div v-for="(p, i) in rectifyPhotos" :key="i" class="photo-item">
-                <img :src="p" class="photo-preview" />
-                <button class="photo-remove" type="button" @click="rectifyPhotos.splice(i, 1)">&times;</button>
-              </div>
+            <div v-for="(p, i) in existingRectifyPhotos" :key="p.id || i" class="photo-item">
+              <a :href="p.photo_url" target="_blank" title="查看大图"><img :src="p.photo_url" class="photo-preview" /></a>
+              <button class="photo-remove" type="button" title="删除这张传错的照片" @click="removeExistingPhoto(p, i)">&times;</button>
             </div>
-            <div class="upload-trigger" @click="triggerPhotoInput" v-if="rectifyPhotos.length < 9">
+            <div class="upload-trigger" @click="triggerPhotoInput" v-if="existingRectifyPhotos.length < 9">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
               </svg>
@@ -94,13 +92,7 @@
             </div>
             <input ref="photoInput" type="file" accept="image/*" style="display:none" @change="handlePhotoSelect" />
           </div>
-          <p class="finish-tip">现场检查问题闭环前，整改情况与整改后照片二者缺一不可。</p>
-          <div v-if="existingRectifyPhotos.length" class="existing-photos">
-            <span>已上传的整改后照片（{{ existingRectifyPhotos.length }}）：</span>
-            <a v-for="p in existingRectifyPhotos" :key="p.id" :href="p.photo_url" target="_blank" class="photo-item small">
-              <img :src="p.photo_url" class="photo-preview" />
-            </a>
-          </div>
+          <p class="finish-tip">照片上传/删除即时生效。闭环前整改情况与整改后照片二者缺一不可。</p>
         </div>
         <div class="modal-actions">
           <button class="btn btn-outline" @click="showRectifyModal = false">取消</button>
@@ -163,7 +155,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { getHazards, getHazardDetail, getHazardsUnitNames, rectifyHazard } from '@/api/hazard'
-import { uploadHazardPhoto } from '@/api/hazard'
+import { uploadHazardPhoto, deleteHazardPhoto } from '@/api/hazard'
 import { statusLabel, statusBadge, levelBadge } from '@/utils/hazardStatus'
 
 const list = ref([])
@@ -179,7 +171,6 @@ const showRectifyModal = ref(false)
 const currentHazard = ref(null)
 const saving = ref(false)
 const rectifyForm = reactive({ rectify_description: '' })
-const rectifyPhotos = ref([])
 const photoInput = ref(null)
 const existingRectifyPhotos = ref([])
 
@@ -192,7 +183,7 @@ const detailPhotos = ref({ report: [], rectify: [] })
 /** 整改情况 + 整改后照片（本次新上传或历史已有）二者齐备才可提交 */
 const canSubmitRectify = computed(() =>
   rectifyForm.rectify_description.trim().length > 0 &&
-  (rectifyPhotos.value.length > 0 || existingRectifyPhotos.value.length > 0)
+  existingRectifyPhotos.value.length > 0
 )
 
 const toast = reactive({ show: false, msg: '', type: 'success' })
@@ -254,7 +245,6 @@ async function fetchList() {
 async function openRectify(h) {
   currentHazard.value = h
   rectifyForm.rectify_description = h.rectify_measures || ''
-  rectifyPhotos.value = []
   existingRectifyPhotos.value = []
   showRectifyModal.value = true
   // 载入已有整改后照片，避免重复上传，也用于判断"资料已齐"
@@ -322,11 +312,13 @@ function triggerPhotoInput() {
 
 async function handlePhotoSelect(e) {
   const file = e.target.files?.[0]
-  if (!file) return
+  if (!file || !currentHazard.value) return
   try {
-    const res = await uploadHazardPhoto(file, 'rectify')
+    // 传 hazard_id 即时写库，返回 photoId 供删除使用（closed 状态也能改照片）
+    const res = await uploadHazardPhoto(file, 'rectify', currentHazard.value.id)
     const url = res.data?.data?.url || res.data?.url
-    if (url) rectifyPhotos.value.push(url)
+    const id = res.data?.data?.photoId
+    if (url) existingRectifyPhotos.value.push({ id, photo_url: url })
   } catch (e) {
     showToast('照片上传失败', 'error')
   }
@@ -334,23 +326,40 @@ async function handlePhotoSelect(e) {
   if (photoInput.value) photoInput.value.value = ''
 }
 
+/** 删除已入库的整改后照片（纠正误传，即时生效） */
+async function removeExistingPhoto(photo, idx) {
+  if (!photo?.id) return showToast('该照片无记录 ID，无法删除', 'error')
+  if (!window.confirm('确定删除这张整改后照片吗？删除后请补传正确照片。')) return
+  try {
+    await deleteHazardPhoto(photo.id)
+    existingRectifyPhotos.value.splice(idx, 1)
+    showToast('照片已删除', 'success')
+  } catch (e) {
+    showToast(e.response?.data?.error || '照片删除失败', 'error')
+  }
+}
+
 async function submitRectify() {
   if (!rectifyForm.rectify_description.trim()) return showToast('请填写整改情况', 'error')
-  if (!rectifyPhotos.value.length && !existingRectifyPhotos.value.length) {
+  if (!existingRectifyPhotos.value.length) {
     return showToast('请至少上传 1 张整改后照片', 'error')
   }
   if (!currentHazard.value) return
 
   saving.value = true
   try {
-    const payload = {
-      rectify_description: rectifyForm.rectify_description.trim(),
+    // 已闭环：照片已通过独立接口即时写库/删除，这里只保存整改情况文本，不触发状态流转
+    // （rectify 接口对 closed 状态会拒绝，故走基础信息 PATCH 白名单接口）
+    if (currentHazard.value.status === 'closed') {
+      await updateHazard(currentHazard.value.id, { rectify_measures: rectifyForm.rectify_description.trim() })
+      showToast('整改资料已更新', 'success')
+    } else {
+      // 照片已通过独立接口即时写库，这里只提交整改情况文本 + 状态流转
+      await rectifyHazard(currentHazard.value.id, {
+        rectify_description: rectifyForm.rectify_description.trim(),
+      })
+      showToast('整改资料已提交', 'success')
     }
-    if (rectifyPhotos.value.length > 0) {
-      payload.rectify_photos = [...rectifyPhotos.value]
-    }
-    await rectifyHazard(currentHazard.value.id, payload)
-    showToast('整改资料已提交', 'success')
     showRectifyModal.value = false
     fetchList()
   } catch (e) {
