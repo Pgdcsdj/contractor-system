@@ -106,7 +106,9 @@ router.get('/photo/:hazardId', adminAuth, async (req, res) => {
 
 // ─── DELETE /api/hazard/photo/:photoId ───────────────────────────────────────
 // 删除单张隐患照片（用于纠正误传：安全员/管理员在编辑时删错图后补传正确照片）。
-// 权限：管理员/主管任意删除；安全员仅可删本人录入隐患的照片（与 PATCH /:id 同规则）。
+// 权限：所有管理员角色（含 safety）均可删——与列表/详情/rectify/verify 口径一致，
+//        安全员需闭环项目部全部隐患，删错图重传是闭环资料纠正的一部分。
+//        批量删除隐患（DELETE /api/hazards）仍保留「仅本人录入」守卫。
 // 仅删 DB 记录，不删 COS 实体（避免误删、COS 清单已在备份中）；同步维护主表首图。
 router.delete('/photo/:photoId', adminAuth, async (req, res) => {
   const photoId = Number(req.params.photoId)
@@ -118,14 +120,10 @@ router.delete('/photo/:photoId', adminAuth, async (req, res) => {
     if (!prows.length) return res.status(404).json({ error: '照片不存在或已被删除' })
     const photo = prows[0]
     const [hrows] = await pool.execute(
-      'SELECT id, recorder_id, photo_url, rectify_photo_url FROM t_hazard WHERE id = ? AND deleted_at IS NULL',
+      'SELECT id, photo_url, rectify_photo_url FROM t_hazard WHERE id = ? AND deleted_at IS NULL',
       [photo.hazard_id]
     )
     if (!hrows.length) return res.status(404).json({ error: '隐患不存在' })
-    // 安全员仅可删本人录入隐患的照片（role 由 verifyAdminToken 解析）
-    if (req.admin.role === 'safety' && hrows[0].recorder_id !== req.admin.id) {
-      return res.status(403).json({ error: '无权删除该隐患的照片' })
-    }
     await pool.execute('DELETE FROM t_hazard_photo WHERE id = ?', [photoId])
     // 若删除的是主表首图，回填为同类型剩余第一张；无剩余则清空，避免首图指向已删照片
     const firstCol = photo.photo_type === 'rectify' ? 'rectify_photo_url' : 'photo_url'

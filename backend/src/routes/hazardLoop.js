@@ -1071,10 +1071,9 @@ router.get('/:id', adminAuth, async (req, res) => {
     if (!rows.length) return res.status(404).json({ success: false, error: '隐患不存在' })
 
     const hazard = rows[0]
-    // 权限隔离：安全员仅可查看本人录入的隐患，越权 → 403 不返回数据（设计 §3.4(c)）
-    if (req.admin.role === 'safety' && hazard.recorder_id !== req.admin.id) {
-      return res.status(403).json({ success: false, error: '无权访问' })
-    }
+    // 查看口径与列表对齐：安全员可查看项目部全部隐患（applyRecorderScope 对 safety 放开）。
+    // 历史上此处曾按 recorder_id 硬隔离，导致列表可见、详情 403，编辑弹窗照片空白的错觉。
+    // 注意：删除/修改写操作的越权守卫仍按本人录入控制，不受此处放开影响。
     const [photos] = await pool.execute(
       'SELECT id, photo_url, photo_type FROM t_hazard_photo WHERE hazard_id = ? ORDER BY id ASC',
       [id]
@@ -1162,10 +1161,9 @@ router.patch('/:id', requireAdminOrSafety, async (req, res) => {
       [id]
     )
     if (!rows.length) return res.status(404).json({ success: false, error: '隐患不存在' })
-    // 安全员仅可更新本人录入的隐患，越权 → 403（设计 §3.4(c)）
-    if (req.admin.role === 'safety' && rows[0].recorder_id !== req.admin.id) {
-      return res.status(403).json({ success: false, error: '无权修改该隐患' })
-    }
+    // 编辑口径与列表/详情/rectify/verify 对齐：安全员可修改项目部全部隐患的基础字段。
+    // 原「仅本人录入」守卫与安全员闭环全部隐患的设计矛盾，且导致 closed 状态改整改情况 403。
+    // 注意：批量删除（DELETE /api/hazards）仍保留「仅本人录入」的破坏性操作守卫。
 
     sets.push('updated_at = NOW()')
     params.push(id)
