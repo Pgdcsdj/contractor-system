@@ -148,6 +148,10 @@
           <Icon name="users" :size="20" class="nav-icon" />
           <span v-if="!sidebarCollapsed" class="nav-label">账号管理</span>
         </router-link>
+        <router-link to="/admin/settings" class="nav-item">
+          <Icon name="settings" :size="20" class="nav-icon" />
+          <span v-if="!sidebarCollapsed" class="nav-label">修改我的密码</span>
+        </router-link>
       </nav>
 
       <div class="sidebar-footer">
@@ -240,7 +244,7 @@ const routeMap = {
   NewTraining: '新建培训',
   TrainingQuestions: '题目审核',
   Records: '答题记录',
-  Settings: '系统设置',
+  Settings: '修改我的密码',
   Categories: '培训分类管理',
   ContractorUnits: '网格化管理',
   HazardReport: '隐患录入',
