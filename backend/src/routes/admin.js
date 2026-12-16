@@ -2,6 +2,7 @@
  * 管理员路由
  *
  * POST   /api/admin/login                   管理员登录（无需鉴权）
+ * PUT    /api/admin/change-password         修改自己的密码（需JWT，校验原密码+强度）[v2026.12.16.2]
  * GET    /api/admin/me                      获取当前管理员信息（需JWT）
  * POST   /api/admin/import-users            上传 Excel 并导入人员（需JWT）
  * GET    /api/admin/import-users/fail/:id   下载失败报告 Excel（需JWT）
@@ -18,7 +19,7 @@ const multer    = require('multer')
 const XLSX      = require('xlsx')
 const { pool }  = require('../db/db')
 const { importUsers, generateFailReport } = require('../services/importUser')
-const { adminLogin, verifyAdminToken }   = require('../services/adminAuth')
+const { adminLogin, verifyAdminToken, changeAdminPassword } = require('../services/adminAuth')
 const { decodeFilename } = require('../utils/filename')
 
 const router = express.Router()
@@ -46,6 +47,21 @@ router.post('/login', async (req, res) => {
     res.json({ success: true, ...result })
   } catch (err) {
     res.status(401).json({ error: err.message })
+  }
+})
+
+// ─── PUT /api/admin/change-password ───────────────────────────────────────────
+// 修改自己的密码：校验原密码（bcrypt）→ 强度校验 → bcrypt 新密码写回 t_admin。
+// 账号 id 取自 JWT（req.admin.id），前端不可指定，杜绝改他人密码。
+// 保持会话：成功后不吊销 token（用户裁决）。
+router.put('/change-password', adminAuth, async (req, res) => {
+  const { old_password, new_password } = req.body || {}
+  try {
+    await changeAdminPassword(req.admin.id, old_password, new_password)
+    res.json({ success: true, message: '密码已修改，请牢记新密码' })
+  } catch (err) {
+    // 校验类错误统一 400（原密码错误 / 强度不足 / 账号异常）
+    res.status(400).json({ success: false, error: err.message || '修改密码失败' })
   }
 })
 

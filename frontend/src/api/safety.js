@@ -36,6 +36,11 @@ export function resetPassword(id, payload) {
   return request.put(`/api/account/${id}/reset-password`, payload)
 }
 
+/** 修改自己的密码（校验原密码 + 强度，v2026.12.16.2） */
+export function changePassword(old_password, new_password) {
+  return request.put('/api/admin/change-password', { old_password, new_password })
+}
+
 /** 立即备份（返回 xlsx 附件 blob） */
 export function triggerBackup() {
   return request.post('/api/data/backup', null, { responseType: 'blob' })

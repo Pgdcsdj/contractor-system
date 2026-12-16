@@ -72,17 +72,26 @@
       <p v-if="savedKey === 'cos'" class="save-ok">✅ 配置已保存</p>
     </div>
 
-    <!-- 安全设置 -->
+    <!-- 安全设置：修改我的密码 -->
     <div class="card">
-      <h3 class="section-title">🔒 安全设置</h3>
+      <h3 class="section-title">🔒 修改我的密码</h3>
+      <p class="field-desc">密码至少 8 位，且必须同时包含字母和数字。修改后当前登录保持有效，其他设备下次登录需用新密码。</p>
       <div class="form-group">
-        <label>修改管理员密码</label>
-        <input v-model="settings.new_password" type="password" class="form-input" placeholder="新密码（留空不修改）" />
+        <label>原密码</label>
+        <input v-model="pwdForm.old_password" type="password" class="form-input" placeholder="请输入当前密码" autocomplete="current-password" />
       </div>
-      <button class="btn btn-primary" style="width:auto" @click="saveSettings('password')" :disabled="saving">
-        {{ saving === 'password' ? '保存中…' : '修改密码' }}
+      <div class="form-group">
+        <label>新密码</label>
+        <input v-model="pwdForm.new_password" type="password" class="form-input" placeholder="至少 8 位，含字母和数字" autocomplete="new-password" />
+      </div>
+      <div class="form-group">
+        <label>确认新密码</label>
+        <input v-model="pwdForm.confirm_password" type="password" class="form-input" placeholder="再次输入新密码" autocomplete="new-password" @keyup.enter="submitPassword" />
+      </div>
+      <button class="btn btn-primary" style="width:auto" @click="submitPassword" :disabled="pwdSaving">
+        {{ pwdSaving ? '修改中…' : '确认修改' }}
       </button>
-      <p v-if="savedKey === 'password'" class="save-ok">✅ 密码已修改</p>
+      <p v-if="pwdMsg" :class="pwdMsgOk ? 'save-ok' : 'save-err'">{{ pwdMsg }}</p>
     </div>
 
     <!-- 服务器地址（用于二维码） -->
@@ -117,6 +126,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { request } from '@/utils/request'
+import { changePassword } from '@/api/safety'
 import { APP_VERSION, BUILD_DATE } from '@/version'
 
 const showKey = ref(false)
@@ -133,8 +143,41 @@ const settings = reactive({
   cos_bucket: 'tnb-training',
   cos_region: 'ap-chengdu',
   server_public_url: '',
-  new_password: '',
 })
+
+// 修改密码表单（独立于系统配置，走 /api/admin/change-password）
+const pwdForm = reactive({ old_password: '', new_password: '', confirm_password: '' })
+const pwdSaving = ref(false)
+const pwdMsg = ref('')
+const pwdMsgOk = ref(false)
+
+async function submitPassword() {
+  pwdMsg.value = ''
+  if (!pwdForm.old_password) {
+    pwdMsg.value = '请输入原密码'; pwdMsgOk.value = false; return
+  }
+  if (pwdForm.new_password.length < 8) {
+    pwdMsg.value = '新密码至少 8 位'; pwdMsgOk.value = false; return
+  }
+  if (!/[A-Za-z]/.test(pwdForm.new_password) || !/[0-9]/.test(pwdForm.new_password)) {
+    pwdMsg.value = '新密码必须同时包含字母和数字'; pwdMsgOk.value = false; return
+  }
+  if (pwdForm.new_password !== pwdForm.confirm_password) {
+    pwdMsg.value = '两次输入的新密码不一致'; pwdMsgOk.value = false; return
+  }
+  pwdSaving.value = true
+  try {
+    await changePassword(pwdForm.old_password, pwdForm.new_password)
+    pwdMsg.value = '密码修改成功，请牢记新密码'; pwdMsgOk.value = true
+    Object.assign(pwdForm, { old_password: '', new_password: '', confirm_password: '' })
+    setTimeout(() => { pwdMsg.value = '' }, 4000)
+  } catch (e) {
+    pwdMsg.value = e.response?.data?.error || e.response?.data?.detail || '修改失败'
+    pwdMsgOk.value = false
+  } finally {
+    pwdSaving.value = false
+  }
+}
 
 // AI 配置（对接 ai-config.json）
 const aiProvider = ref('deepseek')
@@ -172,7 +215,6 @@ async function saveSettings(key) {
     }
     savedKey.value = key
     setTimeout(() => { savedKey.value = null }, 2500)
-    if (key === 'password') settings.new_password = ''
   } catch (e) {
     alert(e.response?.data?.error || e.response?.data?.detail || '保存失败')
   } finally {
@@ -250,6 +292,7 @@ async function loadVersion() {
 .toggle-btn { background: none; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; cursor: pointer; font-size: 16px; }
 
 .save-ok { color: var(--success); font-size: 13px; margin-top: 8px; }
+.save-err { color: var(--danger, #e5484d); font-size: 13px; margin-top: 8px; }
 
 .info-card { background: #f8f9fa; }
 .field-desc { font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.6; }
