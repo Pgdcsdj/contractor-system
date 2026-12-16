@@ -1,13 +1,17 @@
 /**
  * 隐患闭环状态机路由（Sprint 2 / P0-1/3/4/5/6、P1-3）
  *
- * POST   /api/hazards                隐患上报
+ * POST   /api/hazards                隐患上报（2026.12.16.1 起：录入即 assigned，无需管理员再分派）
  * GET    /api/hazards                闭环看板列表（筛选 + 分页 + summary）
  * POST   /api/hazards/overdue/notify 超期手动通知（⚠ 必须在 /:id 之前定义）
  * GET    /api/hazards/:id            隐患详情（含照片）
- * PATCH  /api/hazards/:id/assign     分派（仅 reported → assigned）
- * PATCH  /api/hazards/:id/rectify    整改代录（assigned / rectifying）
+ * PATCH  /api/hazards/:id/assign     分派（仅 reported → assigned；仅兼容存量 reported 数据，新录入不再产生该状态）
+ * PATCH  /api/hazards/:id/rectify    整改代录（reported / assigned / rectifying / verifying）
  * PATCH  /api/hazards/:id/verify      验收（仅 verifying）
+ *
+ * 【2026.12.16.1 流程调整】录入时已强制填责任人 + 计划完成时间，取消管理员指派环节：
+ *   录入直接落 status='assigned'，assigned_to=录入人、assigned_at=NOW() 留审计痕迹；
+ *   存量 reported 记录保持不动，assign 接口继续保留供其分派；导入链路口径不变。
  *
  * 鉴权：管理员 token（与 hazard.js / contractorUnit.js 同款内联 adminAuth）
  * 响应：{ success:true, data } / { success:false, error }
@@ -211,16 +215,16 @@ router.post('/', adminAuth, async (req, res) => {
         (hazard_code, contractor_unit_id, unit_name, location, center_station_name, gas_station_name, description, standard_basis, hazard_level,
          rectify_measures, responsible_person,
          plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
-         reported_by, reported_by_name, report_time, photo_url, rectify_status,
+         assigned_to, assigned_at, reported_by, reported_by_name, report_time, photo_url, rectify_status,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, remark, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reported', ?, ?, NOW(), ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, NOW(), ?, ?, NOW(), ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
       [
         hazard_code, safeUnitId, unit_name.trim(), location.trim(), st.center_station_name, st.gas_station_name, description.trim(),
         standardBasisValue,
         hazard_level, rectify_measures,
         responsible_person.trim(), plan_finish_time,
         business_dept || '', hazard_investigation_item || '', business_dept_head || '', safeSourceType,
-        req.admin.id, req.admin.username, firstPhoto,
+        req.admin.id, req.admin.id, req.admin.username, firstPhoto,
         recorderCtx.recorder_id, recorderCtx.recorder_name, recorderCtx.recorder_unit_id, recorderCtx.recorder_unit_name, remark,
       ]
     )
@@ -241,7 +245,7 @@ router.post('/', adminAuth, async (req, res) => {
       data: {
         id: hazardId,
         hazard_code,
-        status: 'reported',
+        status: 'assigned',
         business_dept: business_dept || '',
         hazard_investigation_item: hazard_investigation_item || '',
         business_dept_head: business_dept_head || '',
