@@ -184,7 +184,8 @@ function buildStationDetailWhere(query) {
     if (!STATUS_KEYS.includes(rawStatus)) throw new Error('status 不是有效的隐患状态')
     where.push('status = ?'); params.push(rawStatus); filter.status = rawStatus
   }
-  const VALID_LEVELS = ['重大隐患', '一般隐患', '较大隐患', '低']
+  // 业务口径：仅「重大隐患 / 一般隐患」两级，原「较大隐患 / 低」已下线
+  const VALID_LEVELS = ['重大隐患', '一般隐患']
   const rawLevel = query.hazard_level ? String(query.hazard_level).trim() : ''
   if (rawLevel) {
     if (!VALID_LEVELS.includes(rawLevel)) throw new Error('hazard_level 不是有效的隐患等级')

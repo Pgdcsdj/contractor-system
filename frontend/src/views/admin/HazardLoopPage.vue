@@ -79,9 +79,9 @@
             <col class="c-invest" />
             <col class="c-unit" />
             <col class="c-created" />
+            <col class="c-inspector" />
             <col class="c-loc" />
             <col class="c-desc" />
-            <col class="c-level" />
             <col class="c-person" />
             <col class="c-recorder" />
             <col class="c-plan" />
@@ -97,9 +97,9 @@
               <th>隐患排查项目</th>
               <th>责任单位</th>
               <th>检查时间</th>
+              <th>检查人</th>
               <th>场所</th>
               <th>问题描述</th>
-              <th>等级</th>
               <th>责任人</th>
               <th>录入人</th>
               <th>计划完成</th>
@@ -127,9 +127,9 @@
               <td>{{ h.hazard_investigation_item || '-' }}</td>
               <td :title="h.unit_name">{{ h.unit_name || '-' }}</td>
               <td class="mono sm" :title="fmtDate(h.report_time || h.created_at)">{{ fmtDate(h.report_time || h.created_at) }}</td>
+              <td :title="h.reported_by_name">{{ h.reported_by_name || '-' }}</td>
               <td>{{ h.location || '-' }}</td>
               <td class="desc-cell" :title="h.description">{{ h.description || '-' }}</td>
-              <td><span :class="['badge', levelBadge(h.hazard_level)]">{{ h.hazard_level || '-' }}</span></td>
               <td>{{ h.responsible_person || '-' }}</td>
               <td :title="h.recorder_name">{{ h.recorder_name || '-' }}</td>
               <td class="mono sm">{{ fmtDay(h.plan_finish_time) }}</td>
@@ -182,7 +182,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import HazardDetailDrawer from '@/views/admin/components/HazardDetailDrawer.vue'
-import { statusLabel, statusBadge, levelBadge } from '@/utils/hazardStatus'
+import { statusLabel, statusBadge } from '@/utils/hazardStatus'
 import {
   getHazards,
   exportHazards,
@@ -547,7 +547,7 @@ onUnmounted(() => {
 .data-table colgroup col.c-unit    { width: 145px; }
 .data-table colgroup col.c-created { width: 128px; }
 .data-table colgroup col.c-loc     { width: 96px; }
-.data-table colgroup col.c-level   { width: 84px; }
+.data-table colgroup col.c-inspector { width: 84px; }
 .data-table colgroup col.c-person  { width: 72px; }
 .data-table colgroup col.c-recorder{ width: 84px; }
 .data-table colgroup col.c-plan    { width: 106px; }

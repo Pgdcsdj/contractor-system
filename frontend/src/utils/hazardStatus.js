@@ -3,7 +3,7 @@
  *
  * badge 颜色与后端状态机一致：
  *   reported=info / assigned&rectifying=warning / verifying=info / closed=success
- *   重大隐患=danger / 较大隐患=warning / 一般隐患=info
+ *   重大隐患=danger / 一般隐患=info（业务口径仅重大、一般两级，原「较大/低」已下线）
  */
 
 export const HAZARD_STATUS_LABEL = {
@@ -24,7 +24,6 @@ export const HAZARD_STATUS_BADGE = {
 
 export const HAZARD_LEVEL_BADGE = {
   '重大隐患': 'badge-danger',
-  '较大隐患': 'badge-warning',
   '一般隐患': 'badge-info',
 }
 

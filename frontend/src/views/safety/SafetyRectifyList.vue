@@ -30,7 +30,7 @@
               <th>问题描述</th>
               <th>等级</th>
               <th>状态</th>
-              <th>上报时间</th>
+              <th>检查时间</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -49,7 +49,7 @@
               <td class="desc-cell" :title="h.description">{{ h.description || '-' }}</td>
               <td><span :class="['badge', levelBadge(h.hazard_level)]">{{ h.hazard_level || '-' }}</span></td>
               <td><span :class="['badge', statusBadge(h.status)]">{{ statusLabel(h.status) }}</span></td>
-              <td class="mono" style="font-size:12px">{{ fmtDate(h.created_at) }}</td>
+              <td class="mono" style="font-size:12px">{{ fmtDate(h.report_time || h.created_at) }}</td>
               <td>
                 <button class="action-link" @click="openDetail(h)">查看</button>
                 <button class="action-link primary" @click="openRectify(h)">
@@ -278,7 +278,8 @@ const detailRows = computed(() => {
     ['验收结论', h.verify_result],
     ['验收意见', h.verify_comment],
     ['闭环时间', h.closed_at],
-    ['上报时间', h.created_at],
+    ['检查时间', h.report_time || h.created_at],
+    ['检查人', h.reported_by_name],
     ['录入人', h.recorder_name],
   ]
   return rows.map(([label, value]) => ({

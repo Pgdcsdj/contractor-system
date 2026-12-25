@@ -155,6 +155,7 @@ router.post('/', adminAuth, async (req, res) => {
     description,
     hazard_level,
     rectify_measures = '',
+    reported_by_name,
     responsible_person,
     plan_finish_time,
     business_dept = '',
@@ -172,6 +173,7 @@ router.post('/', adminAuth, async (req, res) => {
   if (!location || !String(location).trim()) return res.status(400).json({ success: false, error: '请填写场所站点' })
   if (!description || !description.trim()) return res.status(400).json({ success: false, error: '请填写隐患描述' })
   if (!hazard_level || !hazard_level.trim()) return res.status(400).json({ success: false, error: '请选择隐患等级' })
+  if (!reported_by_name || !String(reported_by_name).trim()) return res.status(400).json({ success: false, error: '请填写检查人' })
   if (!responsible_person || !responsible_person.trim()) return res.status(400).json({ success: false, error: '请填写整改责任人' })
   if (!plan_finish_time) return res.status(400).json({ success: false, error: '请选择计划完成时间' })
   if (!LEVELS.includes(hazard_level)) return res.status(400).json({ success: false, error: '隐患等级非法' })
@@ -224,7 +226,7 @@ router.post('/', adminAuth, async (req, res) => {
         hazard_level, rectify_measures,
         responsible_person.trim(), plan_finish_time,
         business_dept || '', hazard_investigation_item || '', business_dept_head || '', safeSourceType,
-        req.admin.id, req.admin.id, req.admin.username, firstPhoto,
+        req.admin.id, req.admin.id, String(reported_by_name).trim(), firstPhoto,
         recorderCtx.recorder_id, recorderCtx.recorder_name, recorderCtx.recorder_unit_id, recorderCtx.recorder_unit_name, remark,
       ]
     )

@@ -11,6 +11,12 @@
       </div>
 
       <div class="form-grid">
+        <!-- 检查人（现场问题录入必填；与原上报人字段合并，统一称检查人） -->
+        <div class="form-group">
+          <label>检查人 <span class="req">*</span></label>
+          <input v-model="form.reported_by_name" class="form-input" placeholder="请输入检查人姓名" />
+        </div>
+
         <!-- 隐患排查项目（下拉来自 hazard_investigation_item 字典，非必填） -->
         <div class="form-group">
           <label>隐患排查项目</label>
@@ -208,6 +214,7 @@ const centerStation = ref('')
 const wellSite = ref('')
 
 const form = reactive({
+  reported_by_name: '',
   contractor_unit_id: '',
   unit_name: '',
   location: '',
@@ -358,6 +365,7 @@ function toSqlDateTime(v) {
 }
 
 function resetForm() {
+  form.reported_by_name = ''
   form.contractor_unit_id = ''
   form.unit_name = ''
   form.location = ''
@@ -383,6 +391,7 @@ function resetForm() {
 }
 
 async function handleSubmit() {
+  if (!String(form.reported_by_name || '').trim()) return showToast('请填写检查人', 'error')
   if (!form.unit_name) return showToast('请选择责任单位', 'error')
   if (!String(form.location || '').trim()) return showToast('请选择场所站点', 'error')
   if (!form.description.trim()) return showToast('请填写隐患描述', 'error')
@@ -398,6 +407,7 @@ async function handleSubmit() {
   submitting.value = true
   try {
     const payload = {
+      reported_by_name: form.reported_by_name.trim(),
       contractor_unit_id: form.contractor_unit_id ? Number(form.contractor_unit_id) : null,
       unit_name: form.unit_name,
       location: form.location,
