@@ -28,7 +28,7 @@ const { generateHazardCode } = require('../services/hazardCode')
 const { sendHazardNotification } = require('../services/dingtalk/notify')
 const { loadNotifyConfig, EVENT_TO_KEY } = require('../services/notifyConfig')
 const schedulerConfig = require('../services/schedulerConfig')
-const { STATUS, LEVELS } = require('../constants/hazardStates')
+const { STATUS, LEVELS, STATUS_LABEL } = require('../constants/hazardStates')
 const { applyRecorderScope, resolveRecorderContext } = require('../services/permission')
 const importService = require('../services/importService')
 const { loadRules, resolveStation, CENTER_STATIONS } = require('../services/stationResolver')
@@ -496,7 +496,7 @@ function buildHazardListFilter(req) {
       unit_name: unit_name || '全部单位',
       level: level || '全部等级',
       items: investigationItems.length ? investigationItems.join('、') : '全部隐患项目',
-      status: status ? (STATION_STATUS_TEXT[status] || status) : '全部状态',
+      status: status ? (STATUS_LABEL[status] || status) : '全部状态',
       overdue: is_overdue === '1' ? '仅超期' : '不限',
       ids: idList.length ? `仅勾选的 ${idList.length} 条` : '不限',
     },
@@ -888,7 +888,7 @@ router.get('/export', adminAuth, async (req, res) => {
       r.responsible_person || '',
       r.recorder_name || '',
       r.plan_finish_time || '',
-      STATION_STATUS_TEXT[r.status] || r.status || '',
+      STATUS_LABEL[r.status] || r.status || '',
       Number(r.is_overdue) ? '是' : '否',
       r.rectify_measures || '',
       r.standard_basis || '',
