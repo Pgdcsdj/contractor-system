@@ -3,8 +3,8 @@
  * 原 t_standard_basis 已停用（保留表，不再读取）。
  *
  * 列映射（t_violation → 对外字段，保持下游调用方无需改字段名）：
- *   category       ← 违章分类
- *   standard_basis ← 违章条款具体内容（content）
+ *   category       ← 问题分类
+ *   standard_basis ← 问题具体内容（content）
  *   source         ← 检查依据（basis）
  *   附加：code / place / sub_segment / inspect_object / deduct_level
  *
@@ -434,7 +434,7 @@ async function matchStandardBasisDb(p, arg = {}) {
   }
 }
 
-// ─── 筛选项（适用场所 / 违章分类 / 扣分风险等级 去重列表）────────────────────────
+// ─── 筛选项（适用场所 / 问题分类 / 扣分风险等级 去重列表）────────────────────────
 async function getFilterOptions() {
   const [placeRows] = await pool.execute(
     `SELECT DISTINCT place FROM t_violation WHERE place IS NOT NULL AND place <> ? ORDER BY place`,
@@ -496,8 +496,8 @@ async function create(patch = {}) {
   const category = String(patch.category == null ? '' : patch.category).trim()
   const content = String(patch.standard_basis == null ? '' : patch.standard_basis).trim()
   const basis = String(patch.source == null ? '' : patch.source).trim()
-  if (!category) throw new Error('违章分类不能为空')
-  if (!content) throw new Error('违章条款具体内容不能为空')
+  if (!category) throw new Error('问题分类不能为空')
+  if (!content) throw new Error('问题具体内容不能为空')
   const code = (patch.code && String(patch.code).trim()) ? String(patch.code).trim() : genManualCode()
   const [res] = await pool.execute(
     `INSERT INTO t_violation (code, place, category, sub_segment, inspect_object, content, basis, deduct_level, enabled)
@@ -527,8 +527,8 @@ async function update(id, patch = {}) {
   for (const [k, col] of Object.entries(map)) {
     if (patch[k] === undefined) continue
     const v = String(patch[k]).trim()
-    if (k === 'category' && !v) throw new Error('违章分类不能为空')
-    if (k === 'standard_basis' && !v) throw new Error('违章条款具体内容不能为空')
+    if (k === 'category' && !v) throw new Error('问题分类不能为空')
+    if (k === 'standard_basis' && !v) throw new Error('问题具体内容不能为空')
     fields.push(`${col} = ?`)
     params.push(v)
   }
@@ -556,8 +556,8 @@ async function importLibrary(rows) {
     const category = String(r.category == null ? '' : r.category).trim()
     const content = String(r.standard_basis == null ? (r.content == null ? '' : r.content) : r.standard_basis).trim()
     const basis = String(r.source == null ? (r.basis == null ? '' : r.basis) : r.source).trim()
-    if (!category) { fail.push({ row: i + 2, reason: '违章分类为空', raw: r }); continue }
-    if (!content) { fail.push({ row: i + 2, reason: '违章条款具体内容为空', raw: r }); continue }
+    if (!category) { fail.push({ row: i + 2, reason: '问题分类为空', raw: r }); continue }
+    if (!content) { fail.push({ row: i + 2, reason: '问题具体内容为空', raw: r }); continue }
     const code = (r.code && String(r.code).trim()) ? String(r.code).trim() : 'M' + Date.now() + '_' + i
     try {
       await pool.execute(
@@ -596,7 +596,7 @@ async function exportLibrary() {
 
 // ─── 模板 ────────────────────────────────────────────────────────────────────
 function generateLibraryTemplate() {
-  const headers = ['违章编号', '适用场所', '违章分类', '细分环节', '检查对象', '违章条款具体内容', '检查依据', '扣分风险等级']
+  const headers = ['问题编号', '适用场所', '问题分类', '细分环节', '检查对象', '问题具体内容', '检查依据', '扣分风险等级']
   const sample = ['A1-001', '陆上油气场站', '直接作业安全', '动火作业', '作业人员', '动火作业前应办理动火许可证，落实监护与防火措施', 'GB 30871-2022', '扣2分/高风险']
   const ws = XLSX.utils.aoa_to_sheet([headers, sample])
   const wb = XLSX.utils.book_new()

@@ -312,7 +312,7 @@ export function getStandardBasisList(params = {}) {
   return request.get('/api/hazards/standard-basis', { params })
 }
 
-/** 筛选项（适用场所/违章分类/扣分风险等级 去重列表） */
+/** 筛选项（适用场所/问题分类/扣分风险等级 去重列表） */
 export function getStandardBasisOptions() {
   return request.get('/api/hazards/standard-basis/options')
 }

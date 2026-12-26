@@ -12,7 +12,7 @@
           <option v-for="p in placeOptions" :key="p" :value="p">{{ p }}</option>
         </select>
         <select v-model="filterCategory" class="filter-select" @change="onFilterChange">
-          <option value="">全部违章分类</option>
+          <option value="">全部问题分类</option>
           <option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option>
         </select>
         <select v-model="filterDeduct" class="filter-select" @change="onFilterChange">
@@ -36,12 +36,12 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>违章编号</th>
+              <th>问题编号</th>
               <th>适用场所</th>
-              <th>违章分类</th>
+              <th>问题分类</th>
               <th>细分环节</th>
               <th>检查对象</th>
-              <th>违章条款具体内容</th>
+              <th>问题具体内容</th>
               <th>检查依据</th>
               <th>扣分风险等级</th>
               <th>操作</th>
@@ -84,9 +84,10 @@
       <div class="modal">
         <h3><Icon name="upload" :size="19" /> Excel 导入安全检查依据</h3>
         <p class="modal-hint">
-          请上传 .xlsx 文件，表头列名需包含：<strong>违章分类</strong>（必填）、
-          <strong>违章条款具体内容</strong>（必填）、<strong>检查依据</strong>（选填）。<br />
-          可选列：违章编号 / 适用场所 / 细分环节 / 检查对象 / 扣分风险等级。同一违章编号重复导入将更新。
+          请上传 .xlsx 文件，表头列名需包含：<strong>问题分类</strong>（必填）、
+          <strong>问题具体内容</strong>（必填）、<strong>检查依据</strong>（选填）。<br />
+          可选列：问题编号 / 适用场所 / 细分环节 / 检查对象 / 扣分风险等级。同一问题编号重复导入将更新。<br />
+          兼容旧模板列名：违章编号、违章分类、违章条款具体内容。
         </p>
         <div class="file-upload" @click="triggerFile">
           <span class="upload-icon"><Icon name="file" :size="40" /></span>
@@ -116,11 +117,11 @@
         <h3><Icon :name="editing ? 'pencil' : 'plus'" :size="19" /> {{ editing ? '编辑依据' : '新增依据' }}</h3>
         <div class="edit-form">
           <div class="form-group">
-            <label>违章编号</label>
+            <label>问题编号</label>
             <input v-model="form.code" class="form-input" placeholder="留空自动生成（M 开头）" />
           </div>
           <div class="form-group">
-            <label>违章分类 *</label>
+            <label>问题分类 *</label>
             <input v-model="form.category" class="form-input" placeholder="如：直接作业安全" />
           </div>
           <div class="form-group">
@@ -140,7 +141,7 @@
             <input v-model="form.deduct_level" class="form-input" placeholder="如：扣2分/高风险" />
           </div>
           <div class="form-group full">
-            <label>违章条款具体内容 *</label>
+            <label>问题具体内容 *</label>
             <textarea v-model="form.standard_basis" class="form-input" rows="3" placeholder="违反的标准条款正文"></textarea>
           </div>
           <div class="form-group full">
@@ -185,7 +186,7 @@ const loading = ref(false)
 const keyword = ref('')
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 
-// ─── 筛选（适用场所 / 违章分类 / 扣分风险等级）─────────────────────────────────
+// ─── 筛选（适用场所 / 问题分类 / 扣分风险等级）─────────────────────────────────
 const filterPlace = ref('')
 const filterCategory = ref('')
 const filterDeduct = ref('')
