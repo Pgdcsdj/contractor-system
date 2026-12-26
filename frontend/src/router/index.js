@@ -269,6 +269,12 @@ const routes = [
         component: () => import('@/views/admin/HazardStandardPage.vue'),
         meta: { title: '隐患排查标准', desc: '日常隐患排查标准库（导入日常隐患排查标准，支撑后期隐患排查验证与考核）。' },
       },
+      {
+        path: 'compliance',
+        name: 'Compliance',
+        component: () => import('@/views/admin/CompliancePage.vue'),
+        meta: { title: '合规管理台账', desc: '国务院令第853号合规台账：排查清单、月度自查报告、重大隐患治理方案与3日报告、内部报告奖励、责任倒查预警。' },
+      },
       // ── 作业与考核 ──────────────────────────────────────────────────
       {
         path: 'work-appointment',

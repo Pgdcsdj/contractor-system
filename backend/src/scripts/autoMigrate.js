@@ -1279,6 +1279,158 @@ async function autoMigrate() {
     `)
     console.log('[migrate] ✅ 培训档案（一期一档）表结构已就绪')
 
+    // ── Sprint A 合规升级（国务院令第853号，2027-01-01 施行）─────────────────────
+    // 全部新增列一律 nullable，存量 438 条隐患零阻断；dict_version 为空即历史豁免。
+    const COMPLIANCE_COLS = [
+      ['dict_version',      "VARCHAR(8) NULL COMMENT '规则生效版本号，存量为空豁免'"],
+      ['basis_ref_type',    "TINYINT NULL COMMENT '1=安全检查依据 2=隐患排查标准'"],
+      ['basis_ref_id',      'INT UNSIGNED NULL COMMENT \'指向依据/标准主键 id\''],
+      ['work_category',     "VARCHAR(40) NULL COMMENT '作业类别（五维②）'"],
+      ['mgmt_element',      "VARCHAR(40) NULL COMMENT '管理要素（五维③）'"],
+      ['problem_type',      'TINYINT NULL COMMENT \'1物的不安全状态 2人的不安全行为 3管理缺陷\''],
+      ['violation_level',   'TINYINT NULL COMMENT \'0不适用 1一般低老坏 2典型低老坏 3(5+9)严重违章\''],
+      ['check_source',      "VARCHAR(40) NULL COMMENT '检查来源（五维⑤）'"],
+      ['aq_clause',         "VARCHAR(32) NULL COMMENT 'AQ 2085-2025 判定条款 5.1.x/5.2.x'"],
+      ['severe_clause',     "VARCHAR(64) NULL COMMENT '5+9 严重违章条款号'"],
+      ['root_cause_level',  'TINYINT NULL COMMENT \'闭环三问：1制度缺失 2制度未执行 3执行无效\''],
+      ['repeat_key',        "VARCHAR(96) NULL COMMENT '单元+依据+重大 重复指纹'"],
+      ['repeat_flag',       "TINYINT NULL COMMENT '1首次 2重复 3三次及以上'"],
+      ['is_major',          'TINYINT NULL COMMENT \'是否重大隐患（1是）\''],
+      ['govern_plan_json',  "JSON NULL COMMENT '重大隐患治理方案五落实（措施/责任/资金/时限/应急预案）'"],
+      ['report_due_at',     "DATETIME NULL COMMENT '验收通过后3日监管报告截止'"],
+      ['report_done_at',    "DATETIME NULL COMMENT '监管报告完成时间'"],
+      ['natural_disaster',  "TINYINT DEFAULT 0 COMMENT '是否自然灾害引发隐患（条例23条）'"],
+      ['inspection_batch_id', "VARCHAR(64) NULL COMMENT '单次监督检查批次（检查人+日期+单元）'"],
+      ['report_registry_no',  "VARCHAR(100) NULL COMMENT '监管报告编号/回执'"],
+      ['report_remark',       "VARCHAR(500) NULL COMMENT '监管报告登记备注'"],
+      ['report_registered_by', "INT UNSIGNED NULL COMMENT '监管报告登记人ID'"],
+    ]
+    let complianceAdded = 0
+    for (const [name, def] of COMPLIANCE_COLS) {
+      if (!(await ensureColumn('t_hazard', name))) {
+        await pool.execute(`ALTER TABLE t_hazard ADD COLUMN ${name} ${def}`)
+        complianceAdded++
+      }
+    }
+    for (const idxSql of [
+      'CREATE INDEX idx_repeat_key ON t_hazard (repeat_key)',
+      'CREATE INDEX idx_dict_version ON t_hazard (dict_version)',
+      'CREATE INDEX idx_inspection_batch ON t_hazard (inspection_batch_id)',
+      'CREATE INDEX idx_report_due ON t_hazard (report_due_at)',
+    ]) {
+      try { await pool.execute(idxSql) } catch (e) { if (e.code !== 'ER_DUP_KEYNAME') throw e }
+    }
+    if (complianceAdded) console.log(`[migrate] ✅ t_hazard 合规新增列 ${complianceAdded} 个`)
+
+    // 1. 排查清单（条例15条）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_inspection_checklist (
+        id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        unit_id        INT UNSIGNED DEFAULT NULL COMMENT '承包商单位ID（NULL=全单位适用）',
+        unit_name      VARCHAR(150) NOT NULL DEFAULT '' COMMENT '适用单位/范围名称',
+        scope          VARCHAR(500) NOT NULL DEFAULT '' COMMENT '排查范围',
+        content        TEXT COMMENT '排查内容',
+        method         VARCHAR(300) NOT NULL DEFAULT '' COMMENT '排查方法',
+        frequency      VARCHAR(60)  NOT NULL DEFAULT '' COMMENT '排查频次（每日/每周/每月/每季）',
+        effective_from DATE DEFAULT NULL COMMENT '生效日期',
+        enabled        TINYINT NOT NULL DEFAULT 1 COMMENT '1启用 0停用',
+        created_by     INT UNSIGNED DEFAULT NULL,
+        created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_unit (unit_id),
+        KEY idx_enabled (enabled)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事故隐患排查清单（条例15条）'
+    `)
+    // 2. 月度重大隐患自查报告（条例19条，签字归档保存≥3年）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_monthly_selfcheck (
+        id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        period          VARCHAR(7)   NOT NULL COMMENT '自查月份 YYYY-MM',
+        inspector_leader VARCHAR(100) NOT NULL DEFAULT '' COMMENT '主要负责人/带队人',
+        members_json    JSON DEFAULT NULL COMMENT '参与人员清单',
+        check_date      DATE DEFAULT NULL COMMENT '自查日期',
+        major_count     INT NOT NULL DEFAULT 0 COMMENT '查出重大隐患数',
+        report_summary  TEXT COMMENT '自查情况与处置说明',
+        sign_admin_id   INT UNSIGNED DEFAULT NULL COMMENT '签字确认管理员ID',
+        sign_admin_name VARCHAR(100) NOT NULL DEFAULT '' COMMENT '签字人姓名',
+        sign_file_url   VARCHAR(1000) NOT NULL DEFAULT '' COMMENT '签字扫描件/电子签名URL',
+        created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_period (period),
+        KEY idx_check_date (check_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='月度重大隐患自查报告（条例19条，归档≥3年）'
+    `)
+    // 3. 内部报告奖励台账（条例22条 + 重大10/一般1，不计入考核记分）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_internal_report_reward (
+        id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        hazard_id      INT UNSIGNED DEFAULT NULL COMMENT '关联隐患ID',
+        reporter_name  VARCHAR(100) NOT NULL DEFAULT '' COMMENT '报告人姓名',
+        reporter_unit  VARCHAR(150) NOT NULL DEFAULT '' COMMENT '报告人单位',
+        report_channel VARCHAR(60)  NOT NULL DEFAULT '' COMMENT '报告渠道（随手拍/电话/书面）',
+        verified       TINYINT NOT NULL DEFAULT 0 COMMENT '是否核实 1是',
+        reward_type    VARCHAR(40)  NOT NULL DEFAULT '' COMMENT '奖励类型',
+        reward_points  INT NOT NULL DEFAULT 0 COMMENT '线索奖励档位：重大10/一般1（仅登记，不汇总安全记分）',
+        reward_amount  DECIMAL(10,2) DEFAULT NULL COMMENT '奖励金额（元）',
+        approved_by    INT UNSIGNED DEFAULT NULL,
+        approved_at    DATETIME DEFAULT NULL,
+        remark         VARCHAR(500) NOT NULL DEFAULT '',
+        created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_hazard (hazard_id),
+        KEY idx_verified (verified)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事故隐患内部报告奖励台账（条例22条）'
+    `)
+    // 4. 责任倒查预警（条例38条，仅记录不自动钉钉告警）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_accountability_alert (
+        id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        trigger_type  VARCHAR(40) NOT NULL COMMENT 'MAJOR_180D_3X / MAJOR_SINGLE_3 / MANUAL / REPORT_OVERDUE',
+        line_type     VARCHAR(20) NOT NULL DEFAULT 'MAJOR' COMMENT 'MAJOR=第38条倒查 / SEVERE_59=5+9严重违章独立线',
+        unit_id       INT UNSIGNED DEFAULT NULL,
+        unit_name     VARCHAR(150) NOT NULL DEFAULT '',
+        window_start  DATETIME DEFAULT NULL,
+        major_count   INT NOT NULL DEFAULT 0,
+        hazard_ids_json JSON DEFAULT NULL COMMENT '关联隐患ID列表',
+        detail        VARCHAR(500) NOT NULL DEFAULT '' COMMENT '预警说明',
+        status        VARCHAR(20) NOT NULL DEFAULT 'open' COMMENT 'open/handled/ignored',
+        handled_by    INT UNSIGNED DEFAULT NULL,
+        handled_at    DATETIME DEFAULT NULL,
+        created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_trigger (trigger_type),
+        KEY idx_status (status),
+        KEY idx_unit (unit_id),
+        KEY idx_created (created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='责任倒查预警台账（条例38条，仅记录不告警）'
+    `)
+    // 5. 黑名单/清退待办建议（仅建议+审批留痕，不自动执行）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_blacklist_proposal (
+        id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        person_id      INT UNSIGNED DEFAULT NULL,
+        id_card_tail   VARCHAR(20) NOT NULL DEFAULT '',
+        hazard_id      INT UNSIGNED DEFAULT NULL,
+        trigger_rule   VARCHAR(100) NOT NULL DEFAULT '' COMMENT '触发规则（5+9严重违章等）',
+        status         VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT 'pending/approved/rejected',
+        approved_by    INT UNSIGNED DEFAULT NULL,
+        approved_at    DATETIME DEFAULT NULL,
+        created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='黑名单/清退待办建议（须人工审批）'
+    `)
+    // 6. AQ 条款映射（修正 IMA aq_clause 缺口）
+    await ensureTable(`
+      CREATE TABLE IF NOT EXISTS t_aq_clause_map (
+        id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        basis_ref_id INT UNSIGNED NOT NULL COMMENT '安全检查依据ID',
+        aq_clause    VARCHAR(32) NOT NULL COMMENT 'AQ 2085-2025 条款 5.1.x/5.2.x',
+        level        VARCHAR(20) NOT NULL DEFAULT '' COMMENT '重大/一般',
+        ensured_by   VARCHAR(100) NOT NULL DEFAULT '' COMMENT '核对人',
+        created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_basis_clause (basis_ref_id, aq_clause),
+        KEY idx_clause (aq_clause)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AQ 2085-2025 条款映射'
+    `)
+    console.log('[migrate] ✅ Sprint A 合规表结构已就绪')
+
     console.log('[migrate] ✅ 隐患闭环相关表结构已就绪')
   } catch (err) {
     console.error('[migrate] 自动迁移失败:', err.message)

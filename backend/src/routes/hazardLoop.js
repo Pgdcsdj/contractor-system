@@ -35,6 +35,7 @@ const { loadRules, resolveStation, CENTER_STATIONS } = require('../services/stat
 const { matchStandardBasisDb } = require('../services/standardBasisService')
 const { decodeFilename } = require('../utils/filename')
 const hazardPersonService = require('../services/hazardPersonService')
+const complianceService = require('../services/complianceService')
 const path = require('path')
 const multer = require('multer')
 const xlsx = require('xlsx')
@@ -166,6 +167,12 @@ router.post('/', adminAuth, async (req, res) => {
     standard_basis = '',
     source_type = 'site',
     persons = [],
+    // Sprint A 合规可选字段（一律不强制，存量与现场录入零阻断）
+    inspection_batch_id = '',
+    natural_disaster = 0,
+    aq_clause = '',
+    severe_clause = '',
+    violation_level,
   } = req.body
 
   // 必填校验
@@ -240,6 +247,12 @@ router.post('/', adminAuth, async (req, res) => {
       const values = photoList.map((url) => [hazardId, url, 'report'])
       await pool.query('INSERT INTO t_hazard_photo (hazard_id, photo_url, photo_type) VALUES ?', [values])
     }
+
+    // Sprint A 旁路：重复指纹 / 单次检查批次 / 第38条与 5+9 双线预警（仅记录，不告警、不阻断录入）
+    await complianceService.onHazardCreated(hazardId, {
+      inspection_batch_id, natural_disaster, aq_clause, severe_clause, violation_level,
+      reported_by_name, unit_name, contractor_unit_id,
+    })
 
     // 隐患录入不再即时广播；改为每天 17:00 由 hazardScheduler.sendDailyDigest 汇总发送
     res.json({
@@ -1334,6 +1347,16 @@ router.patch('/:id/rectify', adminAuth, async (req, res) => {
 })
 
 // ─── PATCH /api/hazards/:id/verify —— 验收（仅 verifying）─────────────────────
+// ─── 重大隐患治理方案五落实（条例18条，Sprint A）─────────────────────────────
+router.put('/:id/govern-plan', adminAuth, async (req, res) => {
+  try {
+    const data = await complianceService.saveGovernPlan(Number(req.params.id), req.body, req.admin)
+    res.json({ success: true, data })
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message || '保存治理方案失败' })
+  }
+})
+
 router.patch('/:id/verify', adminAuth, async (req, res) => {
   const id = Number(req.params.id)
   const { verify_result, verify_comment, is_reject_item, deduct_score } = req.body
@@ -1367,6 +1390,14 @@ router.patch('/:id/verify', adminAuth, async (req, res) => {
       const ev = await loadRectifyEvidence(h)
       const errMsg = rectifyEvidenceError(ev)
       if (errMsg) return res.status(400).json({ success: false, error: errMsg })
+      // 条例第18条：重大隐患验收通过前必须已登记治理方案「五落实」
+      if (h.hazard_level === '重大隐患') {
+        let plan = null
+        try { plan = h.govern_plan_json ? (typeof h.govern_plan_json === 'string' ? JSON.parse(h.govern_plan_json) : h.govern_plan_json) : null } catch (e) { plan = null }
+        try { complianceService.validateGovernPlan(plan) } catch (e) {
+          return res.status(400).json({ success: false, error: `重大隐患验收前须先填写治理方案五落实：${e.message}` })
+        }
+      }
       const sets = [
         "status = 'closed'", "verify_result = '通过'",
         'verified_by = ?', 'verified_at = NOW()', 'closed_at = NOW()',
@@ -1376,6 +1407,8 @@ router.patch('/:id/verify', adminAuth, async (req, res) => {
         `UPDATE t_hazard SET ${sets} WHERE id = ?`,
         [req.admin.id, ...extraParams, id]
       )
+      // 条例第18条：验收通过起 3 日监管报告倒计时
+      await complianceService.onHazardVerified(id, h)
     } else {
       const sets = [
         "status = 'rectifying'", "verify_result = '退回'",

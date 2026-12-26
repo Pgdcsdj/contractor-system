@@ -443,6 +443,64 @@ export function getFocusPersonDetail(params = {}) {
 }
 
 /** 导出重点关注人员清单 */
+// ── 合规管理（国务院令第853号，Sprint A）────────────────────────────────────
+export function getComplianceSummary() {
+  return request.get('/api/compliance/summary')
+}
+export function getChecklist(params = {}) {
+  return request.get('/api/compliance/checklist', { params })
+}
+export function createChecklist(data) {
+  return request.post('/api/compliance/checklist', data)
+}
+export function updateChecklist(id, data) {
+  return request.put(`/api/compliance/checklist/${id}`, data)
+}
+export function getSelfcheckList() {
+  return request.get('/api/compliance/selfcheck')
+}
+export function createSelfcheck(data) {
+  return request.post('/api/compliance/selfcheck', data)
+}
+export function exportSelfcheck() {
+  return request.get('/api/compliance/selfcheck/export', { responseType: 'blob' }).then((res) => {
+    const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8' })
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = '月度重大隐患自查报告.csv'
+    a.click()
+    window.URL.revokeObjectURL(url)
+  })
+}
+export function getMajorHazards() {
+  return request.get('/api/compliance/major-hazards')
+}
+export function saveGovernPlan(id, data) {
+  return request.put(`/api/hazards/${id}/govern-plan`, data)
+}
+export function registerMajorReport(id, data) {
+  return request.post(`/api/compliance/major-hazards/${id}/report`, data)
+}
+export function getRewards() {
+  return request.get('/api/compliance/rewards')
+}
+export function createReward(data) {
+  return request.post('/api/compliance/rewards', data)
+}
+export function getAlerts(params = {}) {
+  return request.get('/api/compliance/alerts', { params })
+}
+export function createAlert(data) {
+  return request.post('/api/compliance/alerts', data)
+}
+export function handleAlert(id, status) {
+  return request.patch(`/api/compliance/alerts/${id}`, { status })
+}
+export function runComplianceScan() {
+  return request.post('/api/compliance/scan')
+}
+
 export function exportFocusPersons(params = {}) {
   return request
     .get('/api/hazards/person-risk/export', { params, responseType: 'blob', timeout: 300000 })
