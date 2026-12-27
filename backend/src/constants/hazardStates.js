@@ -49,6 +49,13 @@ const DICT_TYPES = {
   hazard_investigation_item: 'hazard_investigation_item', // 隐患排查项目（录入页下拉源，入库为自由文本）
   // 2026-12-08 隐患分类（导入模板 D 列下拉源；此前模板有该列但未导入、t_hazard.category 全空）
   category: 'category',
+  // ── Sprint B1：合规五维字典（2026-12-27；初期不强制必填，仅作推荐/预标注）──
+  work_category:    'work_category',    // 作业类别（五维②）
+  mgmt_element:     'mgmt_element',     // 管理要素（五维③）
+  problem_type:     'problem_type',     // 问题类型（五维④·机理归因：1物 2人 3管理）
+  violation_level:  'violation_level',  // 问题性质等级（0不适用/1一般低老坏/2典型低老坏/3(5+9)严重违章）
+  check_source:     'check_source',     // 检查来源（通报层级）
+  responsible_role: 'responsible_role', // 责任角色（与 t_hazard_person.role_type 对齐）
 }
 
 // 合法的字典 type 集合（GET/POST/PATCH/DELETE 统一校验用）

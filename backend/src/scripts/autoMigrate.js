@@ -1431,6 +1431,100 @@ async function autoMigrate() {
     `)
     console.log('[migrate] ✅ Sprint A 合规表结构已就绪')
 
+    // ── Sprint B1：五维字典 + AQ 2085-2025 条款映射（2026-12-27）──
+    // 1) 字典 type 是 ENUM，必须先扩容，否则新增五维字典插入报 Data truncated
+    await pool.query(`
+      ALTER TABLE t_hazard_dict
+        MODIFY type ENUM(
+          'level','rectify_unit','business_dept','business_dept_head',
+          'center_station','well_site','facility','hazard_investigation_item','category',
+          'work_category','mgmt_element','problem_type','violation_level','check_source','responsible_role'
+        ) NOT NULL COMMENT '字典类型'
+    `)
+
+    // 2) 六个五维字典种子（一律 nullable / 不强制必填；INSERT IGNORE 不覆盖人工维护）
+    const B1_DICT_SEEDS = [
+      // 作业类别（五维②）
+      ['work_category', 'WC01', '临时用电', 10],
+      ['work_category', 'WC02', '动火作业', 20],
+      ['work_category', 'WC03', '高处作业', 30],
+      ['work_category', 'WC04', '吊装作业', 40],
+      ['work_category', 'WC05', '受限空间', 50],
+      ['work_category', 'WC06', '监护与许可', 60],
+      ['work_category', 'WC07', '承包商资质', 70],
+      ['work_category', 'WC08', '制度与应急', 80],
+      ['work_category', 'WC09', '井控与钻修井', 90],
+      ['work_category', 'WC10', '生产运行与设备设施', 100],
+      ['work_category', 'WC99', '其他', 990],
+      // 管理要素（五维③·溯源主维度）
+      ['mgmt_element', 'ME01', '票证许可', 10],
+      ['mgmt_element', 'ME02', '监护', 20],
+      ['mgmt_element', 'ME03', '培训资质', 30],
+      ['mgmt_element', 'ME04', '变更管理', 40],
+      ['mgmt_element', 'ME05', '承包商管理', 50],
+      ['mgmt_element', 'ME06', '风险评估(JSA)', 60],
+      ['mgmt_element', 'ME07', '应急管理', 70],
+      ['mgmt_element', 'ME08', '信息化监控', 80],
+      ['mgmt_element', 'ME09', '整改闭环', 90],
+      ['mgmt_element', 'ME99', '其他', 990],
+      // 问题类型（五维④·机理归因，code 与 t_hazard.problem_type tinyint 对齐）
+      ['problem_type', '1', '物的不安全状态', 10],
+      ['problem_type', '2', '人的不安全行为', 20],
+      ['problem_type', '3', '管理缺陷', 30],
+      // 问题性质等级（code 与 t_hazard.violation_level tinyint 对齐）
+      ['violation_level', '0', '不适用', 0],
+      ['violation_level', '1', '一般低老坏', 10],
+      ['violation_level', '2', '典型低老坏', 20],
+      ['violation_level', '3', '(5+9)严重违章', 30],
+      // 检查来源（通报层级）
+      ['check_source', '1', '项目部日常检查', 10],
+      ['check_source', '2', '专项排查', 20],
+      ['check_source', '3', '视频督查', 30],
+      ['check_source', '4', '分公司通报', 40],
+      ['check_source', '5', '油田及以上通报', 50],
+      ['check_source', '6', '集团或政府检查', 60],
+      ['check_source', '7', '类比排查', 70],
+      ['check_source', '8', '随手拍', 80],
+      // 责任角色（与 services/hazardPersonService.js ROLE_TYPES 严格对齐）
+      ['responsible_role', 'violator', '违章人', 10],
+      ['responsible_role', 'guardian', '监护人', 20],
+      ['responsible_role', 'leader', '带班人', 30],
+      ['responsible_role', 'grid_member', '网格员', 40],
+      ['responsible_role', 'grid_leader', '网格长', 50],
+    ]
+    for (const [type, code, name, sort] of B1_DICT_SEEDS) {
+      await pool.execute(
+        `INSERT IGNORE INTO t_hazard_dict (type, code, name, sort_order, enabled)
+         VALUES (?, ?, ?, ?, 1)`,
+        [type, code, name, sort]
+      )
+    }
+
+    // 3) AQ 2085-2025 条款映射：仅空表时按依据库 basis 列反推一次，之后交人工核对，不自动覆盖
+    const [mapCnt] = await pool.query('SELECT COUNT(*) n FROM t_aq_clause_map')
+    if (mapCnt[0].n === 0) {
+      const [aqRows] = await pool.query(
+        "SELECT id, basis FROM t_violation WHERE basis LIKE '%AQ 2085%' OR basis LIKE '%AQ2085%'"
+      )
+      const pairs = new Map()
+      for (const r of aqRows) {
+        const re = /AQ\s*2085(?:-2025)?\s*[）)]?\s*(5\.[12]\.\d+)/g
+        let m
+        while ((m = re.exec(r.basis || '')) !== null) {
+          pairs.set(`${r.id}|${m[1]}`, [r.id, m[1]])
+        }
+      }
+      for (const [basisRefId, aqClause] of pairs.values()) {
+        await pool.execute(
+          `INSERT IGNORE INTO t_aq_clause_map (basis_ref_id, aq_clause, level, ensured_by)
+           VALUES (?, ?, '重大隐患', ?)`,
+          [basisRefId, aqClause, '依据库basis反推(2026-12-27，待安全环保室核对)']
+        )
+      }
+      console.log(`[migrate] ✅ AQ 2085-2025 条款映射反推入库 ${pairs.size} 条`)
+    }
+    console.log('[migrate] ✅ Sprint B1 五维字典与 AQ 条款映射已就绪')
+
     console.log('[migrate] ✅ 隐患闭环相关表结构已就绪')
   } catch (err) {
     console.error('[migrate] 自动迁移失败:', err.message)

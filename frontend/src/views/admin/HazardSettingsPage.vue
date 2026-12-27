@@ -199,6 +199,13 @@ const DICT_TABS = [
   { type: 'hazard_investigation_item', label: '隐患排查项目' },
   // 2026-12-08 隐患分类：导入模板 D 列下拉源（字典 type='category'）
   { type: 'category', label: '隐患分类' },
+  // ── Sprint B1：合规五维字典（2026-12-27；初期不强制必填，仅作推荐/预标注）──
+  { type: 'work_category', label: '作业类别' },
+  { type: 'mgmt_element', label: '管理要素' },
+  { type: 'problem_type', label: '问题类型' },
+  { type: 'violation_level', label: '问题性质等级' },
+  { type: 'check_source', label: '检查来源' },
+  { type: 'responsible_role', label: '责任角色' },
 ]
 
 const activeTab = ref('level')

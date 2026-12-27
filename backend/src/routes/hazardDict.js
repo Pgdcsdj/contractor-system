@@ -53,7 +53,7 @@ router.get('/', adminAuth, async (req, res) => {
   const { type } = req.query
 
   if (!type || !VALID_TYPES.includes(type)) {
-    return res.status(400).json({ success: false, error: '请指定有效的字典类型（level / rectify_unit / business_dept / business_dept_head / center_station / well_site / facility / hazard_investigation_item）' })
+    return res.status(400).json({ success: false, error: `请指定有效的字典类型（${VALID_TYPES.join(' / ')}）` })
   }
 
   try {
@@ -87,7 +87,7 @@ router.post('/', adminAuth, async (req, res) => {
   } = req.body || {}
 
   if (!type || !VALID_TYPES.includes(type)) {
-    return res.status(400).json({ success: false, error: '请指定有效的字典类型（level / rectify_unit / business_dept / business_dept_head / center_station / well_site / facility / hazard_investigation_item）' })
+    return res.status(400).json({ success: false, error: `请指定有效的字典类型（${VALID_TYPES.join(' / ')}）` })
   }
   if (!code || !String(code).trim() || !name || !String(name).trim()) {
     return res.status(400).json({ success: false, error: '编码(code)与名称(name)均不能为空' })
@@ -128,7 +128,7 @@ router.patch('/:id', adminAuth, async (req, res) => {
   const { name, parent_code, default_level, sort_order, enabled, center_station_name, gas_station_name } = req.body || {}
 
   if (!type || !VALID_TYPES.includes(type)) {
-    return res.status(400).json({ success: false, error: '请指定有效的字典类型（level / rectify_unit / business_dept / business_dept_head / center_station / well_site / facility / hazard_investigation_item）' })
+    return res.status(400).json({ success: false, error: `请指定有效的字典类型（${VALID_TYPES.join(' / ')}）` })
   }
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ success: false, error: '无效的字典 ID' })
@@ -173,7 +173,7 @@ router.delete('/:id', adminAuth, async (req, res) => {
   const type = req.body?.type || req.query?.type
 
   if (!type || !VALID_TYPES.includes(type)) {
-    return res.status(400).json({ success: false, error: '请指定有效的字典类型（level / rectify_unit / business_dept / business_dept_head / center_station / well_site / facility / hazard_investigation_item）' })
+    return res.status(400).json({ success: false, error: `请指定有效的字典类型（${VALID_TYPES.join(' / ')}）` })
   }
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ success: false, error: '无效的字典 ID' })

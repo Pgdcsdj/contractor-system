@@ -65,3 +65,41 @@
 - 部署前备份：`/root/dbbackup/tnb_20261226_1932.sql.gz`（线上）、`backup/2026-12-26/`（本地+NAS 脱敏副本）
 - 代码回滚：`git revert` 提交或恢复 `autoMigrate.js.bak.20261226_sprinta` 等 `.bak.20261226_sprinta` 文件
 - 容器回滚：保留上一版镜像 tag 或重新构建原提交；`version.js` 前后端同值同发
+
+## 7. Sprint B1：五维字典与 AQ 2085-2025 条款映射（v2026.12.27.2）
+
+### 7.1 口径勘误（重要）
+
+原升级方案与 IMA 建议中「70 条已匹配 AQ2085 反推映射」系口径混淆：
+
+- 「70 条」实为 2026-12-26 录入两份标准时，Excel 248 条与线上依据库**完全一致的去重数**，覆盖 AQ 2085、AQ 3067、GB 45067 等多个标准，**不是 AQ 2085 映射条目数**。
+- 线上 `t_violation` 中 `code LIKE 'AQ2085%'` 共 35 条（`AQ2085-001~035`，id 572–606），其中 27 条在 `basis` 列明确标注了 AQ 2085-2025 的 `5.1.x / 5.2.x` 条款号；其余 8 条为海洋石油设施等条款，依据栏未标 5.x 号。
+- 真正的 AQ 2085-2025 判定条款为 **5.1.1–5.1.15（15 条）+ 5.2.1–5.2.12（12 条）= 27 条**，与依据库 `basis` 中的条款号完全自洽。
+
+B1 按真实数据落地：**从 `t_violation.basis` 正则反推 45 组 `(basis_ref_id, aq_clause)` 映射，覆盖 27 个条款**，不臆造任何条款号。`ensured_by` 标注「依据库basis反推(2026-12-27，待安全环保室核对)」，人工核对通过后再改核对人。
+
+### 7.2 六类五维字典（`t_hazard_dict`）
+
+字典 `type` 列由 9 值 ENUM 扩容为 15 值；新增 41 条种子数据，`INSERT IGNORE` 幂等、不覆盖人工维护：
+
+| type | 中文 Tab | 条目数 | 编码口径 | 对应字段 |
+|---|---|---|---|---|
+| `work_category` | 作业类别 | 11 | `WC01`–`WC10`、`WC99` | `t_hazard.work_category` |
+| `mgmt_element` | 管理要素 | 10 | `ME01`–`ME09`、`ME99` | `t_hazard.mgmt_element` |
+| `problem_type` | 问题类型 | 3 | `1`物 / `2`人 / `3`管理 | `t_hazard.problem_type` |
+| `violation_level` | 问题性质等级 | 4 | `0`不适用 / `1`一般低老坏 / `2`典型低老坏 / `3`(5+9)严重违章 | `t_hazard.violation_level` |
+| `check_source` | 检查来源 | 8 | `1`–`8`（项目部日常/专项/视频/分公司通报/油田及以上/集团或政府/类比/随手拍） | `t_hazard.check_source` |
+| `responsible_role` | 责任角色 | 5 | `violator`/`guardian`/`leader`/`grid_member`/`grid_leader` | `t_hazard_person.role_type` |
+
+- 遵循裁决「P2 五维标签初期不强制必填」：全部字段仍 nullable，不阻断录入，仅作推荐与预标注。
+- 责任角色编码与 `services/hazardPersonService.js` 的 `ROLE_TYPES` 严格对齐，不改视频督查解析枚举。
+- 前端「隐患模块设置」页新增 6 个 Tab；后端 `hazardDict.js` 错误信息改为动态拼 `VALID_TYPES`，避免新增字典类型后提示滞后。
+
+### 7.3 映射表填充策略
+
+`t_aq_clause_map` 仅在**空表时**反推填充一次，之后由人工核对维护，重启动不会自动覆盖或补回人工删除的映射。唯一键 `(basis_ref_id, aq_clause)`，`level` 统一置「重大隐患」（AQ 2085 为重大事故隐患判定准则）。
+
+### 7.4 验证与回滚
+
+- 验证：`GET /api/hazard-dict?type=<六类之一>` 均有数据；`t_aq_clause_map` 45 行 / 27 个 distinct `aq_clause`；前端设置页 11 个 Tab 均可加载；版本 `/api/version` 前后端同值 `2026.12.27.2`。
+- 回滚：`t_hazard_dict.type` ENUM 扩容只增不减，向下兼容；如需回退字典数据，按 type 删除 B1 种子行即可；映射表清空后重启会按 basis 重新反推。
