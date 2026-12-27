@@ -21,6 +21,7 @@ const ADMIN_API_PREFIXES = [
   '/api/training-archive', // ← 培训档案 一期一档/一人一档导出（admin/superadmin）
   '/api/staff-roster',  // ← 承包商人员清单报送（安全员报送/管理员审核）
   '/api/compliance',    // ← 合规管理台账（条例853号 Sprint A；漏登记会 401 误跳 /login）
+  '/api/labeling',      // ← 依据库预标注审核队列（Sprint B2；漏登记会 401 误跳 /login）
 ]
 
 const request = axios.create({

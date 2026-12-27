@@ -23,6 +23,9 @@
       </div>
       <div class="toolbar-right">
         <span class="total-count">共 {{ total }} 条</span>
+        <button class="btn btn-outline" @click="openReviewQueue">
+          <Icon name="check" :size="17" />预标注审核<span v-if="labelStats.pending > 0" class="badge">{{ labelStats.pending }}</span>
+        </button>
         <button class="btn btn-outline" @click="downloadTemplate"><Icon name="download" :size="17" />模板</button>
         <button class="btn btn-outline" @click="exportLib"><Icon name="download" :size="17" />导出</button>
         <button class="btn btn-outline" @click="showImport = true"><Icon name="upload" :size="17" />导入</button>
@@ -158,6 +161,121 @@
       </div>
     </div>
 
+    <!-- Sprint B2：依据库 500 条试点预标注审核队列（AI 建议与人工定级硬隔离） -->
+    <div v-if="showReview" class="modal-overlay" @click.self="closeReviewQueue">
+      <div class="modal modal-wide">
+        <h3><Icon name="check" :size="19" /> 依据库预标注审核队列（试点 500 条）</h3>
+        <p class="modal-hint">
+          AI 仅生成建议值，<strong>正式标签与定级权归甲方管理员</strong>；抽样准确率 = 原样采纳 / (采纳 + 纠正)，
+          已审核 ≥ {{ labelStats.minReviewSample }} 条且准确率 ≥ {{ labelStats.minAccuracy }}% 才允许扩量。
+        </p>
+
+        <div class="stat-grid">
+          <div class="stat-box"><span>试点总数</span><strong>{{ labelStats.total || 0 }}</strong></div>
+          <div class="stat-box"><span>待审核</span><strong>{{ labelStats.pending || 0 }}</strong></div>
+          <div class="stat-box"><span>已审核</span><strong>{{ labelStats.reviewed || 0 }}</strong></div>
+          <div class="stat-box"><span>原样采纳</span><strong>{{ labelStats.approved || 0 }}</strong></div>
+          <div class="stat-box"><span>人工纠正</span><strong>{{ labelStats.corrected || 0 }}</strong></div>
+          <div class="stat-box" :class="{ ok: labelStats.readyToScale }">
+            <span>抽样准确率</span><strong>{{ labelStats.accuracy == null ? '-' : labelStats.accuracy + '%' }}</strong>
+          </div>
+        </div>
+        <div class="gate-bar" :class="{ ok: labelStats.readyToScale }">
+          {{ labelStats.readyToScale ? '✅ 已达扩量门槛，可按批次铺开剩余依据库' : `⏳ 扩量门槛：已审核 ≥ ${labelStats.minReviewSample} 且准确率 ≥ ${labelStats.minAccuracy}%（当前未达标）` }}
+          <span v-if="labelStats.running?.running" class="running-tip">
+            · AI 预标注进行中 {{ labelStats.running.done }}/{{ labelStats.running.total }}
+          </span>
+        </div>
+
+        <div class="review-toolbar">
+          <select v-model="reviewStatus" class="filter-select" @change="loadReviewQueue">
+            <option value="pending">待审核</option>
+            <option value="approved">已采纳</option>
+            <option value="corrected">已纠正</option>
+            <option value="rejected">已驳回</option>
+            <option value="all">全部</option>
+          </select>
+          <input v-model="reviewKeyword" class="search-input" placeholder="搜索编号 / 分类 / 条款…" @input="onReviewSearch" />
+          <span class="total-count">队列 {{ reviewTotal }} 条</span>
+          <button class="btn btn-primary" @click="handleRunPilot" :disabled="labelStats.running?.running || startingPilot">
+            {{ startingPilot ? '启动中…' : (labelStats.running?.running ? '预标注运行中…' : '启动 AI 试点预标注') }}
+          </button>
+          <button class="btn btn-outline" @click="handleBatchApprove" :disabled="!reviewRows.length || reviewStatus !== 'pending'">采纳本页</button>
+          <button class="btn btn-outline" @click="downloadReviewCsv">导出记录</button>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table review-table">
+            <thead>
+              <tr>
+                <th>编号</th>
+                <th>分类 / 具体内容</th>
+                <th>AI 作业类别</th>
+                <th>AI 管理要素</th>
+                <th>AI 等级</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="reviewLoading"><td colspan="7" class="empty-cell">加载中…</td></tr>
+              <tr v-else-if="reviewRows.length === 0">
+                <td colspan="7" class="empty-cell">暂无{{ reviewStatusLabel }}数据，可先点击「启动 AI 试点预标注」</td>
+              </tr>
+              <template v-for="item in reviewRows" :key="item.id">
+                <tr>
+                  <td class="mono">{{ item.code }}</td>
+                  <td class="basis-cell"><strong>{{ item.category }}</strong> · {{ item.sub_segment }}<br />{{ (item.content || '').slice(0, 140) }}</td>
+                  <td>{{ item.ai_work_category || '-' }}</td>
+                  <td>{{ item.ai_mgmt_element || '-' }}</td>
+                  <td>{{ levelText(item.ai_violation_level) }}</td>
+                  <td><span class="review-pill" :class="item.label_status">{{ statusText(item.label_status) }}</span></td>
+                  <td class="op-cell" v-if="item.label_status === 'pending'">
+                    <button class="action-link" @click="doReview(item, 'approved')">采纳</button>
+                    <button class="action-link" @click="startCorrect(item)">纠正</button>
+                    <button class="action-link danger" @click="doReview(item, 'rejected')">驳回</button>
+                  </td>
+                  <td class="op-cell" v-else>
+                    <span class="muted-dash">{{ item.label_reviewed_by || '-' }}</span>
+                  </td>
+                </tr>
+                <tr v-if="editingLabelId === item.id" class="correct-row">
+                  <td colspan="7">
+                    <div class="correct-form">
+                      <label>作业类别
+                        <select v-model="correctForm.work_category" class="form-input">
+                          <option v-for="w in labelOptions.work_categories" :key="w" :value="w">{{ w }}</option>
+                        </select>
+                      </label>
+                      <label>管理要素
+                        <select v-model="correctForm.mgmt_element" class="form-input">
+                          <option v-for="m in labelOptions.mgmt_elements" :key="m" :value="m">{{ m }}</option>
+                        </select>
+                      </label>
+                      <label>问题性质等级
+                        <select v-model.number="correctForm.violation_level" class="form-input">
+                          <option :value="0">0 不适用</option>
+                          <option :value="1">1 一般低老坏</option>
+                          <option :value="2">2 典型低老坏</option>
+                          <option :value="3">3 (5+9)严重违章</option>
+                        </select>
+                      </label>
+                      <button class="btn btn-primary" @click="submitCorrect(item)">保存纠正</button>
+                      <button class="btn btn-outline" @click="editingLabelId = null">取消</button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn-outline" @click="closeReviewQueue">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <transition name="toast">
       <div v-if="toast.show" class="toast" :class="toast.type">{{ toast.msg }}</div>
     </transition>
@@ -165,7 +283,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import Icon from '@/components/Icon.vue'
 import {
   getStandardBasisList,
@@ -176,6 +294,13 @@ import {
   importStandardBasis,
   getStandardBasisTemplate,
   exportStandardBasis,
+  getLabelingStats,
+  getLabelingQueue,
+  getLabelingOptions,
+  startPilotLabeling,
+  reviewLabel,
+  reviewLabelBatch,
+  exportLabelingReview,
 } from '@/api/hazard'
 
 const list = ref([])
@@ -377,9 +502,140 @@ function showToast(msg, type = 'success') {
   toastTimer = setTimeout(() => { toast.show = false }, 3200)
 }
 
+// ── Sprint B2：预标注审核队列 ────────────────────────────────────────────────
+const showReview = ref(false)
+const labelStats = reactive({ pending: 0, total: 0, reviewed: 0, approved: 0, corrected: 0, accuracy: null,
+  minReviewSample: 100, minAccuracy: 95, readyToScale: false, running: { running: false, done: 0, total: 0 } })
+const labelOptions = reactive({ work_categories: [], mgmt_elements: [] })
+const reviewRows = ref([])
+const reviewTotal = ref(0)
+const reviewStatus = ref('pending')
+const reviewKeyword = ref('')
+const reviewLoading = ref(false)
+const startingPilot = ref(false)
+const editingLabelId = ref(null)
+const correctForm = reactive({ work_category: '', mgmt_element: '', violation_level: 0 })
+let reviewTimer = null
+let reviewSearchTimer = null
+
+const reviewStatusLabel = computed(() => ({
+  pending: '待审核', approved: '已采纳', corrected: '已纠正', rejected: '已驳回', all: '',
+})[reviewStatus.value] || '')
+function levelText(v) {
+  return ['0 不适用', '1 一般低老坏', '2 典型低老坏', '3 (5+9)严重违章'][Number(v)] || '-'
+}
+function statusText(s) {
+  return { unlabeled: '未标注', pending: '待审核', approved: '已采纳', corrected: '已纠正', rejected: '已驳回' }[s] || s || '-'
+}
+
+async function loadLabelStats() {
+  try {
+    const res = await getLabelingStats()
+    Object.assign(labelStats, res.data?.data || {})
+  } catch { /* 队列未启用时不打扰主列表 */ }
+}
+async function loadReviewQueue() {
+  reviewLoading.value = true
+  try {
+    const res = await getLabelingQueue({ status: reviewStatus.value, keyword: reviewKeyword.value, pageSize: 20 })
+    const d = res.data?.data || {}
+    reviewRows.value = d.rows || []
+    reviewTotal.value = d.total || 0
+  } catch (e) {
+    showToast(e.response?.data?.error || '审核队列加载失败', 'error')
+  } finally {
+    reviewLoading.value = false
+  }
+}
+async function openReviewQueue() {
+  showReview.value = true
+  if (!labelOptions.work_categories.length) {
+    try {
+      const r = await getLabelingOptions()
+      Object.assign(labelOptions, r.data?.data || {})
+    } catch { /* ignore */ }
+  }
+  await Promise.all([loadLabelStats(), loadReviewQueue()])
+  if (reviewTimer) clearInterval(reviewTimer)
+  reviewTimer = setInterval(async () => {
+    await loadLabelStats()
+    if (labelStats.running?.running || reviewStatus.value === 'pending') await loadReviewQueue()
+  }, 3000)
+}
+function closeReviewQueue() {
+  showReview.value = false
+  editingLabelId.value = null
+  if (reviewTimer) { clearInterval(reviewTimer); reviewTimer = null }
+}
+function onReviewSearch() {
+  if (reviewSearchTimer) clearTimeout(reviewSearchTimer)
+  reviewSearchTimer = setTimeout(loadReviewQueue, 300)
+}
+async function handleRunPilot() {
+  startingPilot.value = true
+  try {
+    const r = await startPilotLabeling()
+    showToast('AI 试点预标注已启动，后台分批执行中', 'success')
+    await loadLabelStats()
+    await loadReviewQueue()
+  } catch (e) {
+    showToast(e.response?.data?.error || '启动失败', 'error')
+  } finally {
+    startingPilot.value = false
+  }
+}
+async function doReview(item, decision) {
+  try {
+    await reviewLabel(item.id, { decision })
+    showToast(decision === 'approved' ? '已采纳 AI 建议' : '已驳回', 'success')
+    await Promise.all([loadLabelStats(), loadReviewQueue()])
+  } catch (e) {
+    showToast(e.response?.data?.error || '审核失败', 'error')
+  }
+}
+function startCorrect(item) {
+  editingLabelId.value = item.id
+  correctForm.work_category = item.ai_work_category || labelOptions.work_categories?.[0] || ''
+  correctForm.mgmt_element = item.ai_mgmt_element || labelOptions.mgmt_elements?.[0] || ''
+  correctForm.violation_level = Number(item.ai_violation_level ?? 0)
+}
+async function submitCorrect(item) {
+  try {
+    await reviewLabel(item.id, {
+      decision: 'corrected',
+      work_category: correctForm.work_category,
+      mgmt_element: correctForm.mgmt_element,
+      violation_level: correctForm.violation_level,
+    })
+    editingLabelId.value = null
+    showToast('纠正已保存（计入抽样准确率分母）', 'success')
+    await Promise.all([loadLabelStats(), loadReviewQueue()])
+  } catch (e) {
+    showToast(e.response?.data?.error || '保存失败', 'error')
+  }
+}
+async function handleBatchApprove() {
+  try {
+    const r = await reviewLabelBatch(reviewRows.value.map((x) => x.id))
+    showToast(`已采纳 ${r.data?.data?.affectedRows || 0} 条`, 'success')
+    await Promise.all([loadLabelStats(), loadReviewQueue()])
+  } catch (e) {
+    showToast(e.response?.data?.error || '批量采纳失败', 'error')
+  }
+}
+async function downloadReviewCsv() {
+  try { await exportLabelingReview() }
+  catch (e) { showToast(e.response?.data?.error || '导出失败', 'error') }
+}
+
 onMounted(async () => {
   await loadOptions()
   loadList()
+  loadLabelStats()
+})
+onUnmounted(() => {
+  if (reviewTimer) clearInterval(reviewTimer)
+  if (reviewSearchTimer) clearTimeout(reviewSearchTimer)
 })
 </script>
 
@@ -434,5 +690,29 @@ onMounted(async () => {
 .toast.error { background: var(--c-danger); }
 .toast-enter-active, .toast-leave-active { transition: all .25s ease; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, -12px); }
-@media (max-width: 640px) { .edit-form { grid-template-columns: 1fr; } }
+/* Sprint B2 审核队列 */
+.badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--c-primary); color: #fff; font-size: 11px; font-weight: 700; }
+.modal-wide { max-width: 1180px; }
+.stat-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 10px; }
+.stat-box { background: var(--c-bg-soft); border: 1px solid var(--c-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.stat-box span { font-size: 12px; color: var(--c-text-2); }
+.stat-box strong { font-size: 19px; }
+.stat-box.ok { border-color: var(--c-success); }
+.gate-bar { font-size: 13px; padding: 9px 12px; border-radius: 10px; background: var(--c-bg-soft); color: var(--c-text-2); margin-bottom: 12px; }
+.gate-bar.ok { color: var(--c-success); }
+.running-tip { color: var(--c-primary); font-weight: 600; }
+.review-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.review-toolbar .search-input { flex: 1; min-width: 180px; }
+.review-table { min-width: 940px; }
+.review-table .basis-cell { max-width: 360px; min-width: 220px; width: 34%; font-size: 13px; }
+.review-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--c-bg-soft); color: var(--c-text-2); }
+.review-pill.approved { color: var(--c-success); }
+.review-pill.corrected { color: var(--c-primary); }
+.review-pill.rejected { color: var(--c-danger); }
+.correct-row td { background: var(--c-bg-soft); }
+.correct-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.correct-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--c-text-2); min-width: 170px; }
+.muted-dash { color: var(--c-text-2); font-size: 12px; }
+@media (max-width: 900px) { .stat-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 640px) { .edit-form { grid-template-columns: 1fr; } .stat-grid { grid-template-columns: repeat(2, 1fr); } }
 </style>

@@ -46,6 +46,7 @@ const trainingArchiveRoutes  = require('./routes/trainingArchive')  // 培训档
 const staffRosterRoutes      = require('./routes/staffRoster')      // 承包商人员清单报送与安全员/管理员审核
 const imaRoutes              = require('./routes/ima')              // IMA 知识库只读数据接口（独立 API Key）
 const complianceRoutes       = require('./routes/compliance')       // 合规管理（国务院令第853号，Sprint A）
+const labelingRoutes         = require('./routes/labeling')         // 依据库500条试点预标注与人工审核（Sprint B2）
 
 // ─── 系统版本常量（与前端 src/version.js 保持一致）─────────────────────
 const { APP_VERSION, BUILD_DATE } = require('./version')
@@ -101,6 +102,7 @@ app.use('/api/training-archive', trainingArchiveRoutes)      // 培训档案（�
 app.use('/api/staff-roster', staffRosterRoutes)             // 承包商人员清单报送/审核
 app.use('/api/ima', imaRoutes)                              // IMA 知识库只读接口（独立 API Key，非 JWT）
 app.use('/api/compliance', complianceRoutes)                // 合规管理（条例853号，Sprint A）
+app.use('/api/labeling', labelingRoutes)                    // 依据库试点预标注与人工审核（Sprint B2）
 
 // ─── 进程内定时任务：已拆至 scripts/schedulers.js ──────────────────────────
 require('./scripts/schedulers').registerSchedulers()

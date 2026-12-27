@@ -103,3 +103,40 @@ B1 按真实数据落地：**从 `t_violation.basis` 正则反推 45 组 `(basis
 
 - 验证：`GET /api/hazard-dict?type=<六类之一>` 均有数据；`t_aq_clause_map` 45 行 / 27 个 distinct `aq_clause`；前端设置页 11 个 Tab 均可加载；版本 `/api/version` 前后端同值 `2026.12.27.2`。
 - 回滚：`t_hazard_dict.type` ENUM 扩容只增不减，向下兼容；如需回退字典数据，按 type 删除 B1 种子行即可；映射表清空后重启会按 basis 重新反推。
+
+## 8. Sprint B2：依据库 500 条试点预标注与人工审核队列（v2026.12.27.3）
+
+### 8.1 试点集合（恰好 500 条，规则可复现）
+
+1. 核心 418 条：新入库 207 条（`ZY-%`/`ZGSH-%`/`TL-%`）+ 重大判定类与条例义务/5+9 共 211 条（AQ 2085 35、AQ 3067 53、中国石化指南 9、重大火灾隐患判定 65、条例义务 23、保命条款 16、安全生产禁令 10）。
+2. 高风险补足 82 条：在剩余条目中按 `deduct_level` 属于高风险集合（严重违章/重大隐患判定/否决项/从严问责/扣50分/扣150分等）按 `id ASC` 取足 500。
+
+### 8.2 字段硬隔离（AI 不可直接定级）
+
+`t_violation` 幂等新增 11 列，全部 nullable，不影响既有导入导出：
+
+| 组 | 列 | 说明 |
+|---|---|---|
+| AI 建议 | `ai_work_category`、`ai_mgmt_element`、`ai_violation_level` | 仅由 AI 写入，值必须在 B1 字典范围内 |
+| 人工正式 | `work_category`、`mgmt_element`、`violation_level` | **只能由审核接口写入**，SQL 层与 AI 列分离 |
+| 审核留痕 | `label_status`、`label_source`、`label_batch`、`label_reviewed_by`、`label_reviewed_at` | `unlabeled/pending/approved/corrected/rejected`，批次 `B2-PILOT-500` |
+
+### 8.3 审核与扩量门槛
+
+- 审核决定：`approved` 原样采纳 AI 建议（计入准确率分子）；`corrected` 人工改值（计入分母，不算准确）；`rejected` 驳回并清空正式列。
+- 抽样准确率 = `approved / (approved + corrected)`；**已审核 ≥100 且准确率 ≥95%** 才允许扩量到剩余 5541 条。页面实时显示门槛状态，`GET /api/labeling/export` 导出审核留痕 CSV。
+- 接口（`/api/labeling`，管理员鉴权，已在 `ADMIN_API_PREFIXES` 登记）：`GET /stats`、`/queue`、`/options`、`/export`，`POST /run-pilot`、`/review/:id`、`/review-batch`。
+- 前端：`StandardBasisLibraryPage.vue` 工具栏加「预标注审核」入口，弹窗含统计卡、扩量门槛、筛选、采纳/纠正/驳回、批量采纳、导出；3 秒轮询后台进度，避免网关超时。
+
+### 8.4 AI 口径修正记录（重要）
+
+首轮预标注把 265/500 条标成 `violation_level=3`，包含 AQ 2085 重大隐患判定与选址距离技术标准——把「5+9 严重违章」与「第38条重大隐患倒查」两条独立线混算，违背已裁决口径。收紧 Prompt 后重跑（500 条全成功、0 失败）：
+
+- `violation_level=3` 由 265 降至 **26**，`0` 由 151 升至 **462**（仅明确命中 5 禁令/9 保命条款原文才给 3）
+- `ai_mgmt_element='其他'` 仍有 234 条（47%），属管理要素粒度偏粗，**必须人工审核纠正**，不可直接扩量
+
+### 8.5 验证与回滚
+
+- 线上 E2E：17 PASS / 0 FAIL（试点集合 500、AI 500/500 成功、队列、采纳/纠正/驳回/批量采纳正式列写入与硬隔离、准确率与门槛计算、CSV 导出、既有依据库接口回归、E2E 审核痕迹精确清理）
+- 回滚：只重置 `label_batch='B2-PILOT-500'` 的 11 列，不影响依据库原 8 列；`POST /run-pilot` 幂等，仅处理 `label_status='unlabeled'` 的试点条目。
+

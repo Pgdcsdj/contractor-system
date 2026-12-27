@@ -501,6 +501,36 @@ export function runComplianceScan() {
   return request.post('/api/compliance/scan')
 }
 
+// ── Sprint B2：依据库500条试点预标注与人工审核队列 ─────────────────────────
+export function getLabelingStats() {
+  return request.get('/api/labeling/stats')
+}
+export function getLabelingQueue(params = {}) {
+  return request.get('/api/labeling/queue', { params })
+}
+export function getLabelingOptions() {
+  return request.get('/api/labeling/options')
+}
+export function startPilotLabeling() {
+  return request.post('/api/labeling/run-pilot')
+}
+export function reviewLabel(id, data) {
+  return request.post(`/api/labeling/review/${id}`, data)
+}
+export function reviewLabelBatch(ids) {
+  return request.post('/api/labeling/review-batch', { ids })
+}
+export function exportLabelingReview() {
+  return request.get('/api/labeling/export', { responseType: 'blob', timeout: 60000 }).then((res) => {
+    const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = '依据库预标注审核记录.csv'
+    a.click()
+    window.URL.revokeObjectURL(url)
+  })
+}
+
 export function exportFocusPersons(params = {}) {
   return request
     .get('/api/hazards/person-risk/export', { params, responseType: 'blob', timeout: 300000 })

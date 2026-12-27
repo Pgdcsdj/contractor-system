@@ -1525,6 +1525,37 @@ async function autoMigrate() {
     }
     console.log('[migrate] ✅ Sprint B1 五维字典与 AQ 条款映射已就绪')
 
+    // ── Sprint B2：依据库 500 条试点预标注（AI 建议与人工定级硬隔离）──
+    // AI 只写 ai_* 建议列；正式 work_category/mgmt_element/violation_level 必须由人工审核写入
+    const B2_VIOLATION_COLS = [
+      ['ai_work_category',   "VARCHAR(40)  NULL COMMENT 'B2 AI建议·作业类别（字典name）'"],
+      ['ai_mgmt_element',    "VARCHAR(40)  NULL COMMENT 'B2 AI建议·管理要素（字典name）'"],
+      ['ai_violation_level', "TINYINT      NULL COMMENT 'B2 AI建议·问题性质等级 0/1/2/3'"],
+      ['work_category',      "VARCHAR(40)  NULL COMMENT 'B2 审核确认·作业类别（字典name）'"],
+      ['mgmt_element',       "VARCHAR(40)  NULL COMMENT 'B2 审核确认·管理要素（字典name）'"],
+      ['violation_level',    "TINYINT      NULL COMMENT 'B2 审核确认·问题性质等级 0/1/2/3'"],
+      ['label_status',       "VARCHAR(20)  NOT NULL DEFAULT 'unlabeled' COMMENT 'B2 审核状态 unlabeled/pending/approved/corrected/rejected'"],
+      ['label_source',       "VARCHAR(16)  NOT NULL DEFAULT '' COMMENT 'B2 标注来源 ai/manual'"],
+      ['label_batch',        "VARCHAR(32)  NOT NULL DEFAULT '' COMMENT 'B2 试点批次号'"],
+      ['label_reviewed_by',  "VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'B2 审核人'"],
+      ['label_reviewed_at',  "DATETIME     NULL COMMENT 'B2 审核时间'"],
+    ]
+    let b2Added = 0
+    for (const [col, def] of B2_VIOLATION_COLS) {
+      if (!(await ensureColumn('t_violation', col))) {
+        await pool.execute(`ALTER TABLE t_violation ADD COLUMN ${col} ${def}`)
+        b2Added++
+      }
+    }
+    for (const [idxName, idxCol] of [['idx_label_status', 'label_status'], ['idx_label_batch', 'label_batch']]) {
+      try {
+        await pool.execute(`ALTER TABLE t_violation ADD INDEX ${idxName} (${idxCol})`)
+      } catch (e) {
+        if (e.errno !== 1061) throw e
+      }
+    }
+    console.log(`[migrate] ✅ Sprint B2 依据库预标注列就绪（本次新增 ${b2Added} 列）`)
+
     console.log('[migrate] ✅ 隐患闭环相关表结构已就绪')
   } catch (err) {
     console.error('[migrate] 自动迁移失败:', err.message)
