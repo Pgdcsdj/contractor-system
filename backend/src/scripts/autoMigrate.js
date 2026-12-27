@@ -1288,7 +1288,7 @@ async function autoMigrate() {
       ['work_category',     "VARCHAR(40) NULL COMMENT '作业类别（五维②）'"],
       ['mgmt_element',      "VARCHAR(40) NULL COMMENT '管理要素（五维③）'"],
       ['problem_type',      'TINYINT NULL COMMENT \'1物的不安全状态 2人的不安全行为 3管理缺陷\''],
-      ['violation_level',   'TINYINT NULL COMMENT \'0不适用 1一般低老坏 2典型低老坏 3(5+9)严重违章\''],
+      ['violation_level',   "TINYINT NULL COMMENT '0不适用 1一般 2严重 3重大/禁令'"],
       ['check_source',      "VARCHAR(40) NULL COMMENT '检查来源（五维⑤）'"],
       ['aq_clause',         "VARCHAR(32) NULL COMMENT 'AQ 2085-2025 判定条款 5.1.x/5.2.x'"],
       ['severe_clause',     "VARCHAR(64) NULL COMMENT '5+9 严重违章条款号'"],
@@ -1456,26 +1456,34 @@ async function autoMigrate() {
       ['work_category', 'WC09', '井控与钻修井', 90],
       ['work_category', 'WC10', '生产运行与设备设施', 100],
       ['work_category', 'WC99', '其他', 990],
-      // 管理要素（五维③·溯源主维度）
-      ['mgmt_element', 'ME01', '票证许可', 10],
-      ['mgmt_element', 'ME02', '监护', 20],
-      ['mgmt_element', 'ME03', '培训资质', 30],
-      ['mgmt_element', 'ME04', '变更管理', 40],
-      ['mgmt_element', 'ME05', '承包商管理', 50],
-      ['mgmt_element', 'ME06', '风险评估(JSA)', 60],
-      ['mgmt_element', 'ME07', '应急管理', 70],
-      ['mgmt_element', 'ME08', '信息化监控', 80],
-      ['mgmt_element', 'ME09', '整改闭环', 90],
-      ['mgmt_element', 'ME99', '其他', 990],
+      // 管理要素（五维③·溯源主维度）——2026-12-27 邓工裁决：对齐《普光分公司HSE管理体系手册（2024版）》二级要素，code 用体系编号
+      ['mgmt_element', '2.2',  '安全风险评估与控制', 22],
+      ['mgmt_element', '2.4',  '隐患排查治理', 24],
+      ['mgmt_element', '3.2',  '能力、意识和培训', 32],
+      ['mgmt_element', '4.2',  '生产运行管理', 42],
+      ['mgmt_element', '4.4',  '井控管理', 44],
+      ['mgmt_element', '4.5',  '设备设施管理', 45],
+      ['mgmt_element', '4.6',  '泄漏管理', 46],
+      ['mgmt_element', '4.7',  '危险化学品（重大危险源）管理', 47],
+      ['mgmt_element', '4.9',  '承包商管理', 49],
+      ['mgmt_element', '4.10', '施工作业管理', 410],
+      ['mgmt_element', '4.11', '检维修管理', 411],
+      ['mgmt_element', '4.15', '环境保护管理', 415],
+      ['mgmt_element', '4.16', '现场标准化管理', 416],
+      ['mgmt_element', '4.17', '变更管理', 417],
+      ['mgmt_element', '4.18', '应急管理', 418],
+      ['mgmt_element', '4.19', '消防管理', 419],
+      ['mgmt_element', '4.21', '三基管理', 421],
+      ['mgmt_element', '99',   '其他', 990],
       // 问题类型（五维④·机理归因，code 与 t_hazard.problem_type tinyint 对齐）
       ['problem_type', '1', '物的不安全状态', 10],
       ['problem_type', '2', '人的不安全行为', 20],
       ['problem_type', '3', '管理缺陷', 30],
-      // 问题性质等级（code 与 t_hazard.violation_level tinyint 对齐）
+      // 严重性分级（2026-12-27 邓工裁决：统一严重性分级，code 与 t_hazard.violation_level tinyint 对齐）
       ['violation_level', '0', '不适用', 0],
-      ['violation_level', '1', '一般低老坏', 10],
-      ['violation_level', '2', '典型低老坏', 20],
-      ['violation_level', '3', '(5+9)严重违章', 30],
+      ['violation_level', '1', '一般', 10],
+      ['violation_level', '2', '严重', 20],
+      ['violation_level', '3', '重大/禁令', 30],
       // 检查来源（通报层级）
       ['check_source', '1', '项目部日常检查', 10],
       ['check_source', '2', '专项排查', 20],
@@ -1492,6 +1500,18 @@ async function autoMigrate() {
       ['responsible_role', 'grid_member', '网格员', 40],
       ['responsible_role', 'grid_leader', '网格长', 50],
     ]
+    // 2026-12-27 邓工裁决：管理要素/严重性分级字典一次性切换（配置键防重复，之后仍 INSERT IGNORE 不覆盖人工维护）
+    const [migFlag] = await pool.execute(
+      "SELECT config_key FROM t_system_config WHERE config_key = 'dict_mgmt_hse_v1' LIMIT 1"
+    )
+    if (!migFlag.length) {
+      await pool.execute("DELETE FROM t_hazard_dict WHERE type IN ('mgmt_element', 'violation_level')")
+      await pool.execute("ALTER TABLE t_hazard MODIFY COLUMN violation_level TINYINT NULL COMMENT '0不适用 1一般 2严重 3重大/禁令'")
+      await pool.execute(
+        "INSERT INTO t_system_config (config_key, config_value, remark) VALUES ('dict_mgmt_hse_v1', '2026-12-27', '管理要素对齐普光HSE体系二级要素;严重性分级统一')"
+      )
+      console.log('[migrate] ✅ 管理要素与严重性分级字典已切换至普光HSE体系口径')
+    }
     for (const [type, code, name, sort] of B1_DICT_SEEDS) {
       await pool.execute(
         `INSERT IGNORE INTO t_hazard_dict (type, code, name, sort_order, enabled)

@@ -256,9 +256,9 @@
                       <label>问题性质等级
                         <select v-model.number="correctForm.violation_level" class="form-input">
                           <option :value="0">0 不适用</option>
-                          <option :value="1">1 一般低老坏</option>
-                          <option :value="2">2 典型低老坏</option>
-                          <option :value="3">3 (5+9)严重违章</option>
+                          <option :value="1">1 一般</option>
+                          <option :value="2">2 严重</option>
+                          <option :value="3">3 重大/禁令</option>
                         </select>
                       </label>
                       <button class="btn btn-primary" @click="submitCorrect(item)">保存纠正</button>
@@ -523,7 +523,7 @@ const reviewStatusLabel = computed(() => ({
   pending: '待审核', approved: '已采纳', corrected: '已纠正', rejected: '已驳回', all: '',
 })[reviewStatus.value] || '')
 function levelText(v) {
-  return ['0 不适用', '1 一般低老坏', '2 典型低老坏', '3 (5+9)严重违章'][Number(v)] || '-'
+  return ['0 不适用', '1 一般', '2 严重', '3 重大/禁令'][Number(v)] || '-'
 }
 function statusText(s) {
   return { unlabeled: '未标注', pending: '待审核', approved: '已采纳', corrected: '已纠正', rejected: '已驳回' }[s] || s || '-'

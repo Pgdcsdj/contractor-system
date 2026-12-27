@@ -39,7 +39,7 @@ router.get('/options', adminAuth, (req, res) => {
   res.json({ success: true, data: {
     work_categories: svc.WORK_CATEGORIES,
     mgmt_elements: svc.MGMT_ELEMENTS,
-    violation_levels: ['0 不适用', '1 一般低老坏', '2 典型低老坏', '3 (5+9)严重违章'],
+    violation_levels: ['0 不适用', '1 一般', '2 严重', '3 重大/禁令'],
   } })
 })
 

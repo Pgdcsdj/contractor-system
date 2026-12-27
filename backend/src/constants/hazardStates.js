@@ -53,7 +53,7 @@ const DICT_TYPES = {
   work_category:    'work_category',    // 作业类别（五维②）
   mgmt_element:     'mgmt_element',     // 管理要素（五维③）
   problem_type:     'problem_type',     // 问题类型（五维④·机理归因：1物 2人 3管理）
-  violation_level:  'violation_level',  // 问题性质等级（0不适用/1一般低老坏/2典型低老坏/3(5+9)严重违章）
+  violation_level:  'violation_level',  // 严重性分级（0不适用/1一般/2严重/3重大·禁令；2026-12-27 邓工裁决）
   check_source:     'check_source',     // 检查来源（通报层级）
   responsible_role: 'responsible_role', // 责任角色（与 t_hazard_person.role_type 对齐）
 }
