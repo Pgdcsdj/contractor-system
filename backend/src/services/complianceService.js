@@ -452,9 +452,11 @@ async function registerMajorReport(hazardId, data, admin) {
 
 async function listMajorHazards() {
   const [rows] = await pool.query(
-    `SELECT id, hazard_code, unit_name, location, description, hazard_level, status,
-            report_time, closed_at, govern_plan_json, report_due_at, report_done_at,
-            report_registry_no, report_remark
+    `SELECT id, hazard_code, unit_name, location, center_station_name, gas_station_name,
+            description, hazard_level, status, reported_by_name, report_time,
+            responsible_person, plan_finish_time, rectify_measures,
+            hazard_investigation_item, closed_at, govern_plan_json,
+            report_due_at, report_done_at, report_registry_no, report_remark
        FROM t_hazard
       WHERE hazard_level = ? AND deleted_at IS NULL
       ORDER BY id DESC LIMIT 300`,
