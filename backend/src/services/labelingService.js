@@ -254,7 +254,7 @@ async function listReviewQueue(p, query = {}) {
     `SELECT id, code, place, category, sub_segment, inspect_object, content, basis, deduct_level,
             ai_work_category, ai_mgmt_element, ai_violation_level,
             work_category, mgmt_element, violation_level,
-            label_status, label_source, label_batch, label_reviewed_by, label_reviewed_at
+            label_status, label_source, label_batch, label_reviewed_by, label_reviewed_at, label_review_mode
        FROM t_violation WHERE ${w} ORDER BY id ASC LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize]
   )
@@ -263,14 +263,16 @@ async function listReviewQueue(p, query = {}) {
 
 /** 统计与扩量门槛 */
 async function getStats(p) {
+  // 抽样准确率只统计逐条审核（label_review_mode='single'）；批量采纳不计入分子/分母，防一键刷满
   const [[s]] = await p.query(
     `SELECT
        COUNT(*) total,
        COALESCE(SUM(label_status = 'unlabeled'), 0) unlabeled,
        COALESCE(SUM(label_status = 'pending'), 0) pending,
-       COALESCE(SUM(label_status = 'approved'), 0) approved,
-       COALESCE(SUM(label_status = 'corrected'), 0) corrected,
-       COALESCE(SUM(label_status = 'rejected'), 0) rejected
+       COALESCE(SUM(label_status = 'approved' AND label_review_mode = 'single'), 0) approved,
+       COALESCE(SUM(label_status = 'corrected' AND label_review_mode = 'single'), 0) corrected,
+       COALESCE(SUM(label_status = 'rejected' AND label_review_mode = 'single'), 0) rejected,
+       COALESCE(SUM(label_status = 'approved' AND label_review_mode = 'batch'), 0) batch_approved
      FROM t_violation WHERE label_batch = ?`,
     [PILOT_BATCH]
   )
@@ -289,6 +291,7 @@ async function getStats(p) {
     approved,
     corrected,
     rejected,
+    batchApproved: num(s.batch_approved),
     reviewed,
     accuracy,
     minReviewSample: MIN_REVIEW_SAMPLE,
@@ -328,7 +331,8 @@ async function reviewLabel(p, id, body, admin) {
   await p.execute(
     `UPDATE t_violation
         SET work_category = ?, mgmt_element = ?, violation_level = ?,
-            label_status = ?, label_source = 'ai', label_reviewed_by = ?, label_reviewed_at = NOW()
+            label_status = ?, label_source = 'ai', label_review_mode = 'single',
+            label_reviewed_by = ?, label_reviewed_at = NOW()
       WHERE id = ?`,
     [wc, me, vl, dec === 'rejected' ? 'rejected' : dec, reviewer, r.id]
   )
@@ -346,7 +350,7 @@ async function reviewBatchApprove(p, ids, admin) {
         SET work_category = ai_work_category,
             mgmt_element = ai_mgmt_element,
             violation_level = ai_violation_level,
-            label_status = 'approved', label_source = 'ai',
+            label_status = 'approved', label_source = 'ai', label_review_mode = 'batch',
             label_reviewed_by = ?, label_reviewed_at = NOW()
       WHERE id IN (${ph}) AND label_batch = ? AND label_status = 'pending'
         AND ai_work_category IS NOT NULL AND ai_mgmt_element IS NOT NULL AND ai_violation_level IS NOT NULL`,
@@ -359,17 +363,19 @@ async function reviewBatchApprove(p, ids, admin) {
 async function exportReviewCsv(p) {
   const [rows] = await p.query(
     `SELECT id, code, category, content, ai_work_category, ai_mgmt_element, ai_violation_level,
-            work_category, mgmt_element, violation_level, label_status, label_reviewed_by, label_reviewed_at
+            work_category, mgmt_element, violation_level, label_status, label_review_mode,
+            label_reviewed_by, label_reviewed_at
        FROM t_violation WHERE label_batch = ? ORDER BY id ASC`,
     [PILOT_BATCH]
   )
   const head = ['ID', '问题编号', '问题分类', '问题具体内容', 'AI作业类别', 'AI管理要素', 'AI问题性质等级',
-    '审核作业类别', '审核管理要素', '审核问题性质等级', '审核状态', '审核人', '审核时间']
+    '审核作业类别', '审核管理要素', '审核问题性质等级', '审核状态', '审核方式', '审核人', '审核时间']
   const cell = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`
   const lines = [head.map(cell).join(',')]
   for (const r of rows) {
     lines.push([r.id, r.code, r.category, r.content, r.ai_work_category, r.ai_mgmt_element, r.ai_violation_level,
-      r.work_category, r.mgmt_element, r.violation_level, r.label_status, r.label_reviewed_by, r.label_reviewed_at].map(cell).join(','))
+      r.work_category, r.mgmt_element, r.violation_level, r.label_status, r.label_review_mode,
+      r.label_reviewed_by, r.label_reviewed_at].map(cell).join(','))
   }
   return '\uFEFF' + lines.join('\r\n')
 }

@@ -166,22 +166,23 @@
       <div class="modal modal-wide">
         <h3><Icon name="check" :size="19" /> 依据库预标注审核队列（试点 500 条）</h3>
         <p class="modal-hint">
-          AI 仅生成建议值，<strong>正式标签与定级权归甲方管理员</strong>；抽样准确率 = 原样采纳 / (采纳 + 纠正)，
-          已审核 ≥ {{ labelStats.minReviewSample }} 条且准确率 ≥ {{ labelStats.minAccuracy }}% 才允许扩量。
+          AI 仅生成建议值，<strong>正式标签与定级权归甲方管理员</strong>；抽样准确率 = 逐条原样采纳 / (逐条采纳 + 逐条纠正)，
+          已审核 ≥ {{ labelStats.minReviewSample }} 条且准确率 ≥ {{ labelStats.minAccuracy }}% 才允许扩量；<strong>批量采纳不计入准确率</strong>。
         </p>
 
         <div class="stat-grid">
           <div class="stat-box"><span>试点总数</span><strong>{{ labelStats.total || 0 }}</strong></div>
           <div class="stat-box"><span>待审核</span><strong>{{ labelStats.pending || 0 }}</strong></div>
           <div class="stat-box"><span>已审核</span><strong>{{ labelStats.reviewed || 0 }}</strong></div>
-          <div class="stat-box"><span>原样采纳</span><strong>{{ labelStats.approved || 0 }}</strong></div>
-          <div class="stat-box"><span>人工纠正</span><strong>{{ labelStats.corrected || 0 }}</strong></div>
+          <div class="stat-box"><span>逐条采纳</span><strong>{{ labelStats.approved || 0 }}</strong></div>
+          <div class="stat-box"><span>逐条纠正</span><strong>{{ labelStats.corrected || 0 }}</strong></div>
           <div class="stat-box" :class="{ ok: labelStats.readyToScale }">
             <span>抽样准确率</span><strong>{{ labelStats.accuracy == null ? '-' : labelStats.accuracy + '%' }}</strong>
           </div>
         </div>
         <div class="gate-bar" :class="{ ok: labelStats.readyToScale }">
           {{ labelStats.readyToScale ? '✅ 已达扩量门槛，可按批次铺开剩余依据库' : `⏳ 扩量门槛：已审核 ≥ ${labelStats.minReviewSample} 且准确率 ≥ ${labelStats.minAccuracy}%（当前未达标）` }}
+          <span v-if="labelStats.batchApproved > 0" class="running-tip"> · 另批量采纳 {{ labelStats.batchApproved }} 条（不计入准确率）</span>
           <span v-if="labelStats.running?.running" class="running-tip">
             · AI 预标注进行中 {{ labelStats.running.done }}/{{ labelStats.running.total }}
           </span>
@@ -200,7 +201,7 @@
           <button class="btn btn-primary" @click="handleRunPilot" :disabled="labelStats.running?.running || startingPilot">
             {{ startingPilot ? '启动中…' : (labelStats.running?.running ? '预标注运行中…' : '启动 AI 试点预标注') }}
           </button>
-          <button class="btn btn-outline" @click="handleBatchApprove" :disabled="!reviewRows.length || reviewStatus !== 'pending'">采纳本页</button>
+          <button class="btn btn-outline" @click="handleBatchApprove" :disabled="!reviewRows.length || reviewStatus !== 'pending'">批量采纳本页（不计入准确率）</button>
           <button class="btn btn-outline" @click="downloadReviewCsv">导出记录</button>
         </div>
 
@@ -504,7 +505,7 @@ function showToast(msg, type = 'success') {
 
 // ── Sprint B2：预标注审核队列 ────────────────────────────────────────────────
 const showReview = ref(false)
-const labelStats = reactive({ pending: 0, total: 0, reviewed: 0, approved: 0, corrected: 0, accuracy: null,
+const labelStats = reactive({ pending: 0, total: 0, reviewed: 0, approved: 0, corrected: 0, batchApproved: 0, accuracy: null,
   minReviewSample: 100, minAccuracy: 95, readyToScale: false, running: { running: false, done: 0, total: 0 } })
 const labelOptions = reactive({ work_categories: [], mgmt_elements: [] })
 const reviewRows = ref([])

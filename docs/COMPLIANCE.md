@@ -124,7 +124,8 @@ B1 按真实数据落地：**从 `t_violation.basis` 正则反推 45 组 `(basis
 ### 8.3 审核与扩量门槛
 
 - 审核决定：`approved` 原样采纳 AI 建议（计入准确率分子）；`corrected` 人工改值（计入分母，不算准确）；`rejected` 驳回并清空正式列。
-- 抽样准确率 = `approved / (approved + corrected)`；**已审核 ≥100 且准确率 ≥95%** 才允许扩量到剩余 5541 条。页面实时显示门槛状态，`GET /api/labeling/export` 导出审核留痕 CSV。
+- 抽样准确率 = `逐条采纳 / (逐条采纳 + 逐条纠正)`；**逐条审核 ≥100 且准确率 ≥95%** 才允许扩量到剩余 5541 条。
+- **防刷口径（v2026.12.27.4）**：`label_review_mode` 区分 `single`（逐条审核）与 `batch`（批量采纳本页）；批量采纳只写正式列、不计入准确率分子/分母，避免「一键采纳 5 页」把抽样准确率虚做成 100%。页面实时显示门槛与批量采纳计数，`GET /api/labeling/export` 导出含审核方式的留痕 CSV。
 - 接口（`/api/labeling`，管理员鉴权，已在 `ADMIN_API_PREFIXES` 登记）：`GET /stats`、`/queue`、`/options`、`/export`，`POST /run-pilot`、`/review/:id`、`/review-batch`。
 - 前端：`StandardBasisLibraryPage.vue` 工具栏加「预标注审核」入口，弹窗含统计卡、扩量门槛、筛选、采纳/纠正/驳回、批量采纳、导出；3 秒轮询后台进度，避免网关超时。
 

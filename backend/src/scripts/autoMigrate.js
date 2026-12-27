@@ -1539,6 +1539,7 @@ async function autoMigrate() {
       ['label_batch',        "VARCHAR(32)  NOT NULL DEFAULT '' COMMENT 'B2 试点批次号'"],
       ['label_reviewed_by',  "VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'B2 审核人'"],
       ['label_reviewed_at',  "DATETIME     NULL COMMENT 'B2 审核时间'"],
+      ['label_review_mode',  "VARCHAR(16)  NOT NULL DEFAULT 'single' COMMENT 'B2 审核方式 single=逐条(计入抽样准确率)/batch=批量采纳(不计入)'"],
     ]
     let b2Added = 0
     for (const [col, def] of B2_VIOLATION_COLS) {
