@@ -218,6 +218,16 @@
 
         <div class="edit-form">
           <div class="form-grid">
+            <!-- 检查人 / 检查时间（录入后可在此修正） -->
+            <div class="form-group">
+              <label>检查人 <span class="req">*</span></label>
+              <input v-model="editForm.reported_by_name" class="form-input" placeholder="检查人姓名" />
+            </div>
+            <div class="form-group">
+              <label>检查时间 <span class="req">*</span></label>
+              <input v-model="editForm.report_time" class="form-input" type="date" />
+            </div>
+
             <!-- 隐患排查项目（下拉选已有项目；最底部可新增并返回） -->
             <div class="form-group">
               <label>隐患排查项目</label>
@@ -508,6 +518,8 @@ const verifying = ref(false)
 const editForm = reactive({
   id: null,
   hazard_code: '',
+  reported_by_name: '',
+  report_time: '',
   contractor_unit_id: '',
   unit_name: '',
   location: '',
@@ -659,6 +671,8 @@ function openEdit(h) {
   detail.value = null
   editForm.id = h.id
   editForm.hazard_code = h.hazard_code || ''
+  editForm.reported_by_name = h.reported_by_name || ''
+  editForm.report_time = h.report_time ? String(h.report_time).slice(0, 10) : ''
   editForm.contractor_unit_id = h.contractor_unit_id != null ? h.contractor_unit_id : ''
   editForm.unit_name = h.unit_name || ''
   editForm.location = h.location || ''
@@ -682,6 +696,8 @@ function openEdit(h) {
 }
 
 async function submitEdit() {
+  if (!String(editForm.reported_by_name || '').trim()) return showToast('请填写检查人', 'error')
+  if (!editForm.report_time) return showToast('请选择检查时间', 'error')
   if (!editForm.unit_name) return showToast('请选择责任单位', 'error')
   if (!editForm.description.trim()) return showToast('请填写隐患描述', 'error')
   if (!editForm.hazard_level) return showToast('请选择隐患等级', 'error')
@@ -691,6 +707,8 @@ async function submitEdit() {
   saving.value = true
   try {
     const payload = {
+      reported_by_name: editForm.reported_by_name.trim(),
+      report_time: editForm.report_time,
       contractor_unit_id: editForm.contractor_unit_id ? Number(editForm.contractor_unit_id) : null,
       unit_name: editForm.unit_name,
       location: editForm.location,

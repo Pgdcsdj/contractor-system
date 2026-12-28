@@ -21,6 +21,12 @@
           <section class="sec">
             <h4 class="sec-title">编辑隐患信息</h4>
 
+            <div class="form-group"><label>检查人 <span class="req">*</span></label>
+              <input v-model="form.reported_by_name" class="form-input" placeholder="检查人姓名" /></div>
+
+            <div class="form-group"><label>检查时间 <span class="req">*</span></label>
+              <input v-model="form.report_time" class="form-input" type="date" /></div>
+
             <div class="form-group"><label>隐患排查项目</label>
               <input v-model="form.hazard_investigation_item" class="form-input" /></div>
 
@@ -132,6 +138,8 @@ const photoInput = ref(null)
 
 // 表单字段与 PATCH 白名单一一对应（不含 status / rectify_status）
 const form = reactive({
+  reported_by_name: '',
+  report_time: '',
   hazard_investigation_item: '',
   unit_name: '',
   contractor_unit_id: null,
@@ -187,6 +195,8 @@ async function loadOptions() {
 
 function fillForm(d) {
   current.value = d
+  form.reported_by_name = d.reported_by_name || ''
+  form.report_time = d.report_time ? String(d.report_time).slice(0, 10) : ''
   form.hazard_investigation_item = d.hazard_investigation_item || ''
   form.unit_name = d.unit_name || ''
   form.contractor_unit_id = d.contractor_unit_id ?? null
@@ -278,6 +288,14 @@ async function removePhoto(photo, idx) {
 
 async function submit() {
   if (!props.hazardId) return
+  if (!String(form.reported_by_name || '').trim()) {
+    setFeedback('请填写检查人', 'error')
+    return
+  }
+  if (!form.report_time) {
+    setFeedback('请选择检查时间', 'error')
+    return
+  }
   if (!String(form.location || '').trim()) {
     setFeedback('请填写场所（隐患所在具体场所/点位）', 'error')
     return
@@ -285,6 +303,8 @@ async function submit() {
   submitting.value = true
   feedback.value = ''
   const payload = {
+    reported_by_name: form.reported_by_name.trim(),
+    report_time: form.report_time,
     hazard_investigation_item: form.hazard_investigation_item,
     contractor_unit_id: form.contractor_unit_id ? Number(form.contractor_unit_id) : null,
     unit_name: form.unit_name,

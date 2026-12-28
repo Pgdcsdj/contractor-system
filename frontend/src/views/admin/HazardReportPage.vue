@@ -17,6 +17,12 @@
           <input v-model="form.reported_by_name" class="form-input" placeholder="请输入检查人姓名" />
         </div>
 
+        <!-- 检查时间（年月日，必填，不默认录入时间） -->
+        <div class="form-group">
+          <label>检查时间 <span class="req">*</span></label>
+          <input v-model="form.report_time" class="form-input" type="date" />
+        </div>
+
         <!-- 隐患排查项目（下拉来自 hazard_investigation_item 字典，非必填） -->
         <div class="form-group">
           <label>隐患排查项目</label>
@@ -215,6 +221,7 @@ const wellSite = ref('')
 
 const form = reactive({
   reported_by_name: '',
+  report_time: '',
   contractor_unit_id: '',
   unit_name: '',
   location: '',
@@ -366,6 +373,7 @@ function toSqlDateTime(v) {
 
 function resetForm() {
   form.reported_by_name = ''
+  form.report_time = ''
   form.contractor_unit_id = ''
   form.unit_name = ''
   form.location = ''
@@ -392,6 +400,7 @@ function resetForm() {
 
 async function handleSubmit() {
   if (!String(form.reported_by_name || '').trim()) return showToast('请填写检查人', 'error')
+  if (!form.report_time) return showToast('请选择检查时间', 'error')
   if (!form.unit_name) return showToast('请选择责任单位', 'error')
   if (!String(form.location || '').trim()) return showToast('请选择场所站点', 'error')
   if (!form.description.trim()) return showToast('请填写隐患描述', 'error')
@@ -408,6 +417,7 @@ async function handleSubmit() {
   try {
     const payload = {
       reported_by_name: form.reported_by_name.trim(),
+      report_time: form.report_time,
       contractor_unit_id: form.contractor_unit_id ? Number(form.contractor_unit_id) : null,
       unit_name: form.unit_name,
       location: form.location,

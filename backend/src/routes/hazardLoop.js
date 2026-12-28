@@ -87,6 +87,18 @@ const HAZARD_COLUMNS = [
 // ─── is_overdue 计算表达式（列表 / 详情 / 超期通用）──────────────────────────
 const OVERDUE_EXPR = `CASE WHEN status <> 'closed' AND plan_finish_time IS NOT NULL AND plan_finish_time < NOW() THEN 1 ELSE 0 END`
 
+// ─── 检查时间归一（2026.12.28.1）─────────────────────────────────────────────
+// 录入界面按「年月日」选检查时间，不接受默认录入时间；统一归一为当日 00:00:00 落库。
+function normalizeReportDate(v) {
+  const s = String(v == null ? '' : v).trim()
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!m) return null
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3])
+  const dt = new Date(Date.UTC(y, mo - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null
+  return `${m[1]}-${m[2]}-${m[3]} 00:00:00`
+}
+
 // ─── 四中心站考核口径：只统计产销厂属地责任单位（白名单） ─────────────────────
 // 四中心站排名考核的是「产销厂属地生产现场」隐患，责任主体是「天然气产销厂」
 // （2026-12-07 起为清单标准名；旧名「天然气产销厂通南巴项目部」同样含「产销厂」，改名不影响白名单命中）。
@@ -157,6 +169,7 @@ router.post('/', adminAuth, async (req, res) => {
     hazard_level,
     rectify_measures = '',
     reported_by_name,
+    report_time = '',
     responsible_person,
     plan_finish_time,
     business_dept = '',
@@ -181,6 +194,9 @@ router.post('/', adminAuth, async (req, res) => {
   if (!description || !description.trim()) return res.status(400).json({ success: false, error: '请填写隐患描述' })
   if (!hazard_level || !hazard_level.trim()) return res.status(400).json({ success: false, error: '请选择隐患等级' })
   if (!reported_by_name || !String(reported_by_name).trim()) return res.status(400).json({ success: false, error: '请填写检查人' })
+  if (!String(report_time || '').trim()) return res.status(400).json({ success: false, error: '请选择检查时间' })
+  const reportTimeValue = normalizeReportDate(report_time)
+  if (!reportTimeValue) return res.status(400).json({ success: false, error: '检查时间格式不正确（应为 YYYY-MM-DD）' })
   if (!responsible_person || !responsible_person.trim()) return res.status(400).json({ success: false, error: '请填写整改责任人' })
   if (!plan_finish_time) return res.status(400).json({ success: false, error: '请选择计划完成时间' })
   if (!LEVELS.includes(hazard_level)) return res.status(400).json({ success: false, error: '隐患等级非法' })
@@ -226,14 +242,14 @@ router.post('/', adminAuth, async (req, res) => {
          plan_finish_time, business_dept, hazard_investigation_item, business_dept_head, source_type, status,
          assigned_to, assigned_at, reported_by, reported_by_name, report_time, photo_url, rectify_status,
          recorder_id, recorder_name, recorder_unit_id, recorder_unit_name, remark, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, NOW(), ?, ?, NOW(), ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?, NOW(), ?, ?, ?, ?, '未整改', ?, ?, ?, ?, ?, NULL)`,
       [
         hazard_code, safeUnitId, unit_name.trim(), location.trim(), st.center_station_name, st.gas_station_name, description.trim(),
         standardBasisValue,
         hazard_level, rectify_measures,
         responsible_person.trim(), plan_finish_time,
         business_dept || '', hazard_investigation_item || '', business_dept_head || '', safeSourceType,
-        req.admin.id, req.admin.id, String(reported_by_name).trim(), firstPhoto,
+        req.admin.id, req.admin.id, String(reported_by_name).trim(), reportTimeValue, firstPhoto,
         recorderCtx.recorder_id, recorderCtx.recorder_name, recorderCtx.recorder_unit_id, recorderCtx.recorder_unit_name, remark,
       ]
     )
@@ -251,7 +267,7 @@ router.post('/', adminAuth, async (req, res) => {
     // Sprint A 旁路：重复指纹 / 单次检查批次 / 第38条与 5+9 双线预警（仅记录，不告警、不阻断录入）
     await complianceService.onHazardCreated(hazardId, {
       inspection_batch_id, natural_disaster, aq_clause, severe_clause, violation_level,
-      reported_by_name, unit_name, contractor_unit_id,
+      reported_by_name, report_time: reportTimeValue, unit_name, contractor_unit_id,
     })
 
     // 隐患录入不再即时广播；改为每天 17:00 由 hazardScheduler.sendDailyDigest 汇总发送
@@ -1119,6 +1135,8 @@ router.patch('/:id', requireAdminOrSafety, async (req, res) => {
 
   // 可更新字段白名单（状态流转字段 status / rectify_status 等不在此处理）
   const FIELD_MAP = {
+    reported_by_name: { type: 'string', trim: true },
+    report_time: { type: 'report-date' },
     hazard_investigation_item: { type: 'string', trim: true },
     contractor_unit_id: { type: 'int', nullable: true },
     unit_name: { type: 'string', trim: true },
@@ -1139,6 +1157,9 @@ router.patch('/:id', requireAdminOrSafety, async (req, res) => {
 
   const sets = []
   const params = []
+  if (req.body.reported_by_name !== undefined && !String(req.body.reported_by_name || '').trim()) {
+    return res.status(400).json({ success: false, error: '请填写检查人' })
+  }
   for (const key of Object.keys(FIELD_MAP)) {
     if (req.body[key] === undefined) continue
     const def = FIELD_MAP[key]
@@ -1150,6 +1171,10 @@ router.patch('/:id', requireAdminOrSafety, async (req, res) => {
       }
     } else if (def.type === 'bool-int') {
       val = Number(val) ? 1 : 0
+    } else if (def.type === 'report-date') {
+      const norm = normalizeReportDate(val)
+      if (!norm) return res.status(400).json({ success: false, error: '检查时间格式不正确（应为 YYYY-MM-DD）' })
+      val = norm
     } else {
       val = val === null ? '' : String(val)
       if (def.trim) val = val.trim()
