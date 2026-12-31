@@ -221,38 +221,48 @@
             </div>
           </div>
 
-          <!-- 上传附件 -->
+          <!-- 培训档案附件（必传，至少 1 项） -->
           <div class="section">
             <div class="section-title">
-              上传档案附件
-              <span class="tip">单个不超过 20M；支持 PDF / Word / RAR / ZIP / 图片</span>
+              培训档案附件 <i class="req">*</i>
+              <span class="tip">必传，至少上传 1 项（保存时自动上传）；单个不超过 20M；支持 PDF / Word / RAR / ZIP / 图片</span>
             </div>
-            <div v-if="!form.id" class="muted">请先保存培训场次，再回来上传附件。</div>
-            <div v-else>
-              <div class="att-upload">
-                <select v-model="attachmentCategory" class="sel">
-                  <option v-for="c in meta.checklist" :key="c.key" :value="c.key">{{ c.label }}</option>
-                  <option value="other">其他材料</option>
-                </select>
-                <input
-                  type="file"
-                  class="att-file"
-                  accept=".pdf,.doc,.docx,.rar,.zip,.7z,.jpg,.jpeg,.png,.gif,.bmp,.webp"
-                  @change="onAttachmentFile"
-                />
-                <button class="btn btn-primary nowrap" :disabled="!attachmentFile || uploadingAttachment" @click="doUploadAttachment">
-                  {{ uploadingAttachment ? '上传中…' : '上传附件' }}
-                </button>
+            <div class="att-upload">
+              <select v-model="attachmentCategory" class="sel">
+                <option v-for="c in meta.checklist" :key="c.key" :value="c.key">{{ c.label }}</option>
+                <option value="other">其他材料</option>
+              </select>
+              <input
+                ref="attFileInput"
+                type="file"
+                class="att-file"
+                multiple
+                accept=".pdf,.doc,.docx,.rar,.zip,.7z,.jpg,.jpeg,.png,.gif,.bmp,.webp"
+                @change="onAttachmentFile"
+              />
+              <span class="muted att-tip">先选类别再选文件，可一次多选（最多 10 个）</span>
+            </div>
+
+            <!-- 待上传：保存时自动上传 -->
+            <div v-if="pendingFiles.length" class="att-list">
+              <div v-for="(p, i) in pendingFiles" :key="'p' + i" class="att-row">
+                <span class="att-name">{{ p.file.name }}</span>
+                <span class="att-meta">{{ attachmentCategoryLabel(p.category) }} · {{ fmtSize(p.file.size) }} · 待上传</span>
+                <button class="lnk danger" type="button" @click="removePending(i)">移除</button>
               </div>
-              <div v-if="attachments.length" class="att-list">
-                <div v-for="a in attachments" :key="a.id" class="att-row">
-                  <span class="att-name">{{ a.original_name }}</span>
-                  <span class="att-meta">{{ attachmentCategoryLabel(a.category) }} · {{ fmtSize(a.file_size) }} · {{ a.uploaded_by_name || '-' }}</span>
-                  <button class="lnk" @click="openAttachment(a.id)">下载</button>
-                  <button class="lnk danger" @click="doDeleteAttachment(a)">删除</button>
-                </div>
+            </div>
+
+            <!-- 已上传附件（编辑时显示；删除即时生效） -->
+            <div v-if="form.id && attachments.length" class="att-list">
+              <div v-for="a in attachments" :key="a.id" class="att-row">
+                <span class="att-name">{{ a.original_name }}</span>
+                <span class="att-meta">{{ attachmentCategoryLabel(a.category) }} · {{ fmtSize(a.file_size) }} · {{ a.uploaded_by_name || '-' }}</span>
+                <button class="lnk" @click="openAttachment(a.id)">下载</button>
+                <button class="lnk danger" @click="doDeleteAttachment(a)">删除</button>
               </div>
-              <div v-else class="muted">本场次暂无上传附件。</div>
+            </div>
+            <div v-if="!pendingFiles.length && !(form.id && attachments.length)" class="muted">
+              尚未添加附件。每条培训记录至少上传 1 项附件后才能保存。
             </div>
           </div>
 
@@ -342,8 +352,9 @@ const rosterData = ref(null)
 
 const attachments = ref([])
 const attachmentCategory = ref('notice')
-const attachmentFile = ref(null)
-const uploadingAttachment = ref(false)
+// 待上传附件（新建/编辑时暂存，保存时统一上传；至少 1 项才能保存）
+const pendingFiles = ref([])
+const attFileInput = ref(null)
 
 const emptyForm = () => ({
   id: null, title: '', categoryId: null, sessionDate: '', timeRange: '', location: '',
@@ -392,35 +403,28 @@ async function loadAttachments(sessionId) {
   }
 }
 function onAttachmentFile(e) {
-  attachmentFile.value = e.target.files?.[0] || null
-  if (attachmentFile.value && attachmentFile.value.size > 20 * 1024 * 1024) {
-    alert('单个附件不能超过 20M')
-    attachmentFile.value = null
-    if (e.target) e.target.value = ''
+  const picked = Array.from(e.target.files || [])
+  const MAX_FILES = 10
+  for (const f of picked) {
+    if (pendingFiles.value.length >= MAX_FILES) {
+      alert(`单次保存最多上传 ${MAX_FILES} 个附件，超出的已忽略`)
+      break
+    }
+    if (f.size > 20 * 1024 * 1024) {
+      alert(`「${f.name}」超过 20M，已忽略`)
+      continue
+    }
+    pendingFiles.value.push({ file: f, category: attachmentCategory.value })
   }
+  if (attFileInput.value) attFileInput.value.value = ''
 }
-async function doUploadAttachment() {
-  if (!form.id) return alert('请先保存培训场次')
-  if (!attachmentFile.value) return alert('请选择附件文件')
-  uploadingAttachment.value = true
-  try {
-    const fd = new FormData()
-    fd.append('category', attachmentCategory.value)
-    fd.append('file', attachmentFile.value)
-    await uploadAttachment(form.id, fd)
-    attachmentFile.value = null
-    const input = document.querySelector('.att-file')
-    if (input) input.value = ''
-    await loadAttachments(form.id)
-    await fetchList()
-    alert('附件已上传')
-  } catch (e) {
-    alert(e?.response?.data?.error || '附件上传失败')
-  } finally {
-    uploadingAttachment.value = false
-  }
+function removePending(i) {
+  pendingFiles.value.splice(i, 1)
 }
 async function doDeleteAttachment(a) {
+  if (form.id && attachments.value.length <= 1 && pendingFiles.value.length === 0) {
+    return alert('每条培训记录至少保留一项附件；如需更换，请先选择新附件，再删除当前附件。')
+  }
   if (!confirm(`确定删除附件「${a.original_name}」？`)) return
   try {
     await deleteAttachment(a.id)
@@ -477,7 +481,8 @@ function openCreate() {
   meta.checklist.forEach((c) => { ck[c.key] = false })
   form.docChecklist = ck
   attachments.value = []
-  attachmentFile.value = null
+  pendingFiles.value = []
+  if (attFileInput.value) attFileInput.value.value = ''
   if (materials.value.length === 0) fetchMaterials()
   drawer.value = true
 }
@@ -500,7 +505,8 @@ async function openEdit(s) {
   const out = {}
   meta.checklist.forEach((c) => { out[c.key] = !!(ck && ck[c.key]) })
   form.docChecklist = out
-  attachmentFile.value = null
+  pendingFiles.value = []
+  if (attFileInput.value) attFileInput.value.value = ''
   await loadAttachments(d.id)
   if (materials.value.length === 0) fetchMaterials()
   drawer.value = true
@@ -509,18 +515,43 @@ async function openEdit(s) {
 async function doSave() {
   if (!form.title.trim()) return alert('请填写培训名称')
   if (!form.sessionDate) return alert('请填写培训日期')
+  const existingCnt = form.id ? attachments.value.length : 0
+  if (existingCnt + pendingFiles.value.length < 1) {
+    return alert('请至少上传一项培训附件')
+  }
   if (!(Number(form.hours) > 0)) {
     if (!confirm('学时填的是 0，学时台账会记为 0 且判为未达标。确定继续？')) return
   }
   saving.value = true
   try {
-    const payload = { ...form }
-    if (form.id) await updateSession(form.id, payload)
-    else await createSession(payload)
+    if (!form.id) {
+      // 新建：场次 + 附件一次提交（后端校验至少 1 项附件，失败整单回滚）
+      const fd = new FormData()
+      Object.entries(form).forEach(([k, v]) => {
+        if (k === 'id' || v === null || v === undefined) return
+        if (k === 'docChecklist' || k === 'materialIds') fd.append(k, JSON.stringify(v))
+        else fd.append(k, String(v))
+      })
+      fd.append('categories', JSON.stringify(pendingFiles.value.map((p) => p.category)))
+      pendingFiles.value.forEach((p) => fd.append('files', p.file))
+      await createSession(fd)
+    } else {
+      // 编辑：先补传新增附件（保证至少一项附件约束在保存前满足），再保存场次
+      while (pendingFiles.value.length) {
+        const p = pendingFiles.value[0]
+        const fd = new FormData()
+        fd.append('category', p.category)
+        fd.append('file', p.file)
+        await uploadAttachment(form.id, fd)
+        pendingFiles.value.shift()
+      }
+      await updateSession(form.id, { ...form })
+    }
     drawer.value = false
     await fetchList()
   } catch (e) {
     alert(e?.response?.data?.error || '保存失败')
+    if (form.id) await loadAttachments(form.id)
   } finally {
     saving.value = false
   }
@@ -639,6 +670,8 @@ onMounted(async () => {
 .att-upload { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .att-upload .sel { min-width: 150px; }
 .att-file { font-size: 12px; color: var(--text-secondary); max-width: 320px; }
+.att-tip { padding: 0; }
+.req { color: #dc2626; font-style: normal; font-weight: 700; }
 .att-list { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .att-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .att-row:last-child { border-bottom: 0; }

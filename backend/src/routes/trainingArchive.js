@@ -70,25 +70,75 @@ function safeFilename(name) {
   return decodeFilename(name).split(/[\\/]/).pop().replace(/[^\w.\-\u4e00-\u9fa5]/g, '_').slice(0, 200)
 }
 
+function attachmentFileFilter(req, file, cb) {
+  const name = safeFilename(file.originalname)
+  const ext = path.extname(name).toLowerCase()
+  if (!ALLOWED_ATTACHMENT_EXT.has(ext)) {
+    return cb(new Error('附件仅支持 PDF、Word、RAR/ZIP/7z 及常见图片格式'))
+  }
+  cb(null, true)
+}
+
 const uploadAttachment = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1 },
-  fileFilter: (req, file, cb) => {
-    const name = safeFilename(file.originalname)
-    const ext = path.extname(name).toLowerCase()
-    if (!ALLOWED_ATTACHMENT_EXT.has(ext)) {
-      return cb(new Error('附件仅支持 PDF、Word、RAR/ZIP/7z 及常见图片格式'))
-    }
-    cb(null, true)
-  },
+  fileFilter: attachmentFileFilter,
+})
+
+// 新建培训记录时随表单一次提交附件：必传，至少 1 项；单次最多 10 项
+const uploadSessionFiles = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 10 },
+  fileFilter: attachmentFileFilter,
 })
 
 function attachmentUploadGuard(err, req, res, next) {
   if (err) {
     if (err.code === 'LIMIT_FILE_SIZE') return sendError(res, 413, '单个附件不能超过 20M')
+    if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') {
+      return sendError(res, 400, '单次最多上传 10 个附件')
+    }
     return sendError(res, 400, err.message || '附件上传失败')
   }
   next()
+}
+
+// multipart 文本字段里的 JSON（docChecklist / materialIds）按字符串还原
+function parseJsonValue(v, fallback) {
+  if (v === undefined || v === null) return fallback
+  if (typeof v !== 'string') return v
+  try { return JSON.parse(v) } catch { return fallback }
+}
+
+function sessionBodyFrom(raw) {
+  const b = { ...(raw || {}) }
+  b.docChecklist = parseJsonValue(b.docChecklist, {})
+  b.materialIds = parseJsonValue(b.materialIds, [])
+  delete b.categories
+  return b
+}
+
+function normalizeAttachmentCategory(raw) {
+  const c = String(raw || '').trim() || 'other'
+  const validCategories = svc.CHECKLIST_KEYS.map(([k]) => k)
+  return c === 'other' || validCategories.includes(c) ? c : 'other'
+}
+
+/** 依次上传附件到 COS 并写元数据；任一项失败由调用方整单回滚 */
+async function saveSessionFiles(sessionId, files, categories, admin) {
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i]
+    const category = normalizeAttachmentCategory(categories[i] || 'other')
+    const originalName = safeFilename(f.originalname)
+    const ext = path.extname(originalName).toLowerCase()
+    const cos = await uploadFile(f.buffer, originalName, 'training-archive')
+    await svc.addAttachment({
+      sessionId, category, originalName, cos, fileExt: ext,
+      fileSize: f.buffer.length,
+      adminId: admin && admin.id, adminName: (admin && admin.username) || '',
+    })
+    await svc.syncChecklistFlag(sessionId, category)
+  }
 }
 
 /* ─── 下拉选项 ─────────────────────────────────────────────────────────── */
@@ -124,14 +174,30 @@ router.get('/sessions', async (req, res) => {
   }
 })
 
-router.post('/sessions', async (req, res) => {
+// 新建培训场次：附件必传（至少 1 项）。支持 multipart（带 files）与 JSON（无附件会被拒）
+router.post('/sessions', uploadSessionFiles.array('files', 10), attachmentUploadGuard, async (req, res) => {
+  let createdId = null
   try {
-    const b = req.body || {}
+    const b = sessionBodyFrom(req.body)
     if (!String(b.title || '').trim()) return sendError(res, 400, '培训名称不能为空')
     if (!b.sessionDate) return sendError(res, 400, '培训日期不能为空')
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.sessionDate))) return sendError(res, 400, '培训日期格式应为 YYYY-MM-DD')
-    const id = await svc.createSession(b, req.admin && req.admin.id)
-    res.json({ success: true, data: { id } })
+    const files = Array.isArray(req.files) ? req.files : []
+    if (!files.length) return sendError(res, 400, '请至少上传一项培训附件')
+
+    const cats = parseJsonValue(req.body && req.body.categories, [])
+    const categories = Array.isArray(cats) ? cats : []
+
+    createdId = await svc.createSession(b, req.admin && req.admin.id)
+    try {
+      await saveSessionFiles(createdId, files, categories, req.admin)
+    } catch (upErr) {
+      // 附件任一失败整条回滚，避免留下无附件的培训记录
+      try { await svc.deleteSession(createdId) } catch (_) { /* 清理失败仅记录 */ }
+      console.error('[training-archive create] 附件上传失败，已回滚场次:', upErr.message)
+      return sendError(res, 500, '附件上传失败，培训记录未保存：' + upErr.message)
+    }
+    res.json({ success: true, data: { id: createdId } })
   } catch (e) {
     console.error('[training-archive create]', e.message)
     sendError(res, 500, '创建失败：' + e.message)
@@ -156,6 +222,14 @@ router.put('/sessions/:id', async (req, res) => {
     if (req.body && req.body.sessionDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(req.body.sessionDate))) {
       return sendError(res, 400, '培训日期格式应为 YYYY-MM-DD')
     }
+    const [[s]] = await pool.query('SELECT id FROM t_training_session WHERE id = ?', [id])
+    if (!s) return sendError(res, 404, '培训场次不存在')
+    // 附件必传：培训记录保存前至少要有 1 项附件
+    const [[{ cnt }]] = await pool.query(
+      'SELECT COUNT(*) AS cnt FROM t_training_session_attachment WHERE session_id = ?',
+      [id]
+    )
+    if (Number(cnt) < 1) return sendError(res, 400, '培训记录至少上传一项附件后才能保存')
     await svc.updateSession(id, req.body || {})
     res.json({ success: true })
   } catch (e) {
@@ -229,7 +303,18 @@ router.get('/attachments/:id/download', async (req, res) => {
 
 router.delete('/attachments/:id', async (req, res) => {
   try {
-    const a = await svc.removeAttachment(Number(req.params.id))
+    const attId = Number(req.params.id)
+    const [[att]] = await pool.query('SELECT id, session_id FROM t_training_session_attachment WHERE id = ?', [attId])
+    if (!att) return sendError(res, 404, '附件不存在')
+    // 附件必传约束：每条培训记录至少保留 1 项附件，最后一项不允许删除
+    const [[{ cnt }]] = await pool.query(
+      'SELECT COUNT(*) AS cnt FROM t_training_session_attachment WHERE session_id = ?',
+      [att.session_id]
+    )
+    if (Number(cnt) <= 1) {
+      return sendError(res, 400, '每条培训记录至少保留一项附件，不能删除最后一项')
+    }
+    const a = await svc.removeAttachment(attId)
     if (!a) return sendError(res, 404, '附件不存在')
     res.json({ success: true })
   } catch (e) {
